@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 // Powerline Glyphs y Colores ANSI 24-bit
 const E0B0 = '\uE0B0';
@@ -93,10 +94,10 @@ process.stdin.on('end', () => {
     // 4. Tiempo de sesión real
     let sessionMins = 0;
     const sessionId = payload.session_id || payload.conversation_id;
+    const homeDir = os.homedir();
     
     if (sessionId) {
-      const userProf = process.env.USERPROFILE || 'C:\\Users\\ariel_5fpsi2x';
-      const convFolder = path.join(userProf, '.gemini', 'antigravity-cli', 'brain', sessionId);
+      const convFolder = path.join(homeDir, '.gemini', 'antigravity-cli', 'brain', sessionId);
       try {
         if (fs.existsSync(convFolder)) {
           const stat = fs.statSync(convFolder);
@@ -111,7 +112,7 @@ process.stdin.on('end', () => {
     const sessionTimeStr = hours > 0 ? `${hours}hr ${mins}m` : `${mins}m`;
 
     // 5. CWD
-    const cwdStr = payload.cwd || payload.workspace?.current_dir || 'C:\\Users\\ariel_5fpsi2x';
+    const cwdStr = payload.cwd || payload.workspace?.current_dir || homeDir;
 
     // RENDER POWERLINE EN 2 LÍNEAS
     const seg1 = bgRGB(...COLOR_RED) + fgRGB(...COLOR_WHITE) + BOLD + ` ${modelName} `;
@@ -135,6 +136,6 @@ process.stdin.on('end', () => {
 
     console.log(`${line1}\n${line2}`);
   } catch (err) {
-    console.log(`Gemini | 0.0% | 🟡 5h:0%(⌛5h0m) 7d:0%(⌛7d0h) | 0m\nC:\\Users\\ariel_5fpsi2x`);
+    console.log(`Gemini | 0.0% | 🟡 5h:0%(⌛5h0m) 7d:0%(⌛7d0h) | 0m\n${os.homedir()}`);
   }
 });

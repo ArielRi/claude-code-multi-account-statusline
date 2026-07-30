@@ -51,10 +51,16 @@ iex (irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-sta
 
 If script execution is blocked, run once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
 
-### Antigravity CLI (Windows PowerShell)
+### Antigravity CLI (macOS, Linux, Windows)
 
 Instala y configura automáticamente el statusline Powerline (`agystatusline`) en 2 líneas para **Antigravity CLI**:
 
+**macOS / Linux**:
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.sh)
+```
+
+**Windows (PowerShell 5.1 o 7+)**:
 ```powershell
 iex (irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.ps1)
 ```
