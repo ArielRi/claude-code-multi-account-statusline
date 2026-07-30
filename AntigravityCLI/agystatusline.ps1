@@ -57,21 +57,21 @@ if (-not (Test-Path $hooksDir)) {
     New-Item -ItemType Directory -Path $hooksDir -Force | Out-Null
 }
 
-# Escribir agystatusline.bat
+# Escribir agystatusline.bat en hooks
 $batLine1 = "@echo off"
 $batLine2 = '"' + $nodeBin + '" "%~dp0agystatusline.js"'
 $batContent = $batLine1 + "`r`n" + $batLine2 + "`r`n"
 [System.IO.File]::WriteAllText($batPath, $batContent)
 Write-Host "  [OK] Creado ejecutable silencioso: $batPath" -ForegroundColor Green
 
-# Descargar agystatusline.js desde GitHub o usar versión local de la misma carpeta
+# Copiar/Descargar agystatusline.js a hooks
 $repoJsUrl = "https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.js"
 $localScriptDir = Split-Path $MyInvocation.MyCommand.Path -Parent
 $localJsFile = if ($localScriptDir) { Join-Path $localScriptDir "agystatusline.js" } else { "" }
 
 if ($localJsFile -and (Test-Path $localJsFile)) {
     Copy-Item -Path $localJsFile -Destination $jsPath -Force
-    Write-Host "  [OK] Copiado agystatusline.js desde archivo local." -ForegroundColor Green
+    Write-Host "  [OK] Copiado agystatusline.js local a hooks." -ForegroundColor Green
 } else {
     try {
         Invoke-WebRequest -Uri $repoJsUrl -OutFile $jsPath -UseBasicParsing
