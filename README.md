@@ -51,20 +51,6 @@ iex (irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-sta
 
 If script execution is blocked, run once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
 
-### Antigravity CLI (macOS, Linux, Windows)
-
-Instala y configura automáticamente el statusline Powerline (`agystatusline`) en 2 líneas para **Antigravity CLI**:
-
-**macOS / Linux**:
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.sh)
-```
-
-**Windows (PowerShell 5.1 o 7+)**:
-```powershell
-iex (irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.ps1)
-```
-
 ### Prefer to review the script first?
 
 ```bash
@@ -107,3 +93,21 @@ which hold your login credentials) are left untouched.
   terminal's font (Terminal.app: Settings > Profiles > Text; iTerm2:
   Settings > Profiles > Text) — installing the font file doesn't switch your
   terminal to use it automatically.
+
+---
+
+# 🚀 Antigravity CLI Statusline (`agystatusline`)
+
+Instala y configura automáticamente el statusline Powerline de 2 líneas para **Antigravity CLI** (macOS, Linux y Windows).
+
+### macOS / Linux
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.sh)
+```
+
+### Windows (PowerShell 5.1 o 7+)
+
+```powershell
+iex (irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.ps1)
+```
