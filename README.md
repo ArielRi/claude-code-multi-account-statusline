@@ -98,7 +98,7 @@ which hold your login credentials) are left untouched.
 
 # 🚀 Antigravity CLI Statusline (`agystatusline`)
 
-Instala y configura automáticamente el statusline Powerline de 2 líneas para **Antigravity CLI** (macOS, Linux y Windows).
+Automatically installs and configures a custom 2-line Powerline statusline for **Antigravity CLI** (macOS, Linux, and Windows).
 
 ### macOS / Linux
 
@@ -106,7 +106,7 @@ Instala y configura automáticamente el statusline Powerline de 2 líneas para *
 bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.sh)
 ```
 
-### Windows (PowerShell 5.1 o 7+)
+### Windows (PowerShell 5.1 or 7+)
 
 ```powershell
 iex (irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.ps1)

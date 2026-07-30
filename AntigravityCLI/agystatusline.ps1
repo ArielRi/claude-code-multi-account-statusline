@@ -1,23 +1,23 @@
 # ==============================================================================
-# agystatusline - Script de Instalación Automatizada para Antigravity CLI
+# agystatusline - Automated Installer Script for Antigravity CLI
 # ==============================================================================
 
 & {
     $ErrorActionPreference = "Stop"
 
     Write-Host "========================================================" -ForegroundColor Cyan
-    Write-Host "     Instalador Automatizado de agystatusline          " -ForegroundColor Cyan
+    Write-Host "      Automated Installer for agystatusline            " -ForegroundColor Cyan
     Write-Host "========================================================" -ForegroundColor Cyan
     Write-Host ""
 
-    # 1. VERIFICACIÓN DE NODE.JS (Versión 18+)
-    Write-Host "[1/3] Verificando Node.js..." -ForegroundColor Yellow
+    # 1. NODE.JS VERIFICATION (Version 18+)
+    Write-Host "[1/3] Checking Node.js..." -ForegroundColor Yellow
     $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
     if (-not $nodeCmd) {
         if (Test-Path "C:\Program Files\nodejs\node.exe") {
             $nodeBin = "C:\Program Files\nodejs\node.exe"
         } else {
-            Write-Error "Error: Node.js no está instalado o no fue encontrado en el PATH. Instala Node.js (v18+) desde https://nodejs.org/"
+            Write-Error "Error: Node.js is not installed or was not found in PATH. Please install Node.js (v18+) from https://nodejs.org/"
             return
         }
     } else {
@@ -28,24 +28,24 @@
     $versionNum = [int]($rawVersion -replace 'v', '' -replace '\..*', '')
 
     if ($versionNum -lt 18) {
-        Write-Error "Error: Se requiere Node.js v18 o superior. Versión detectada: $rawVersion"
+        Write-Error "Error: Node.js v18 or higher is required. Detected version: $rawVersion"
         return
     }
-    Write-Host "  [OK] Node.js detectado: $rawVersion ($nodeBin)" -ForegroundColor Green
+    Write-Host "  [OK] Node.js detected: $rawVersion ($nodeBin)" -ForegroundColor Green
 
-    # 2. VERIFICACIÓN DE ANTIGRAVITY CLI (agy)
-    Write-Host "`n[2/3] Verificando Antigravity CLI (agy)..." -ForegroundColor Yellow
+    # 2. ANTIGRAVITY CLI VERIFICATION (agy)
+    Write-Host "`n[2/3] Checking Antigravity CLI (agy)..." -ForegroundColor Yellow
     $agyCmd = Get-Command agy -ErrorAction SilentlyContinue
     $geminiDir = Join-Path $env:USERPROFILE ".gemini\antigravity-cli"
 
     if ((-not $agyCmd) -and (-not (Test-Path $geminiDir))) {
-        Write-Host "  [!] Advertencia: No se encontró la CLI agy en PATH." -ForegroundColor Yellow
+        Write-Host "  [!] Warning: Could not find agy CLI in PATH." -ForegroundColor Yellow
     } else {
-        Write-Host "  [OK] Antigravity CLI detectado correctamente." -ForegroundColor Green
+        Write-Host "  [OK] Antigravity CLI detected." -ForegroundColor Green
     }
 
-    # 3. INSTALACIÓN Y CONFIGURACIÓN AUTOMÁTICA
-    Write-Host "`n[3/3] Desplegando agystatusline..." -ForegroundColor Yellow
+    # 3. DEPLOYMENT AND AUTOMATIC CONFIGURATION
+    Write-Host "`n[3/3] Deploying agystatusline..." -ForegroundColor Yellow
 
     $userDir = $env:USERPROFILE
     $targetDir = Join-Path $userDir ".gemini\config\plugins\agystatusline"
@@ -58,14 +58,14 @@
         New-Item -ItemType Directory -Path $hooksDir -Force | Out-Null
     }
 
-    # Escribir agystatusline.bat en hooks
+    # Write silent launcher agystatusline.bat
     $batLine1 = "@echo off"
     $batLine2 = '"' + $nodeBin + '" "%~dp0agystatusline.js"'
     $batContent = $batLine1 + "`r`n" + $batLine2 + "`r`n"
     [System.IO.File]::WriteAllText($batPath, $batContent)
-    Write-Host "  [OK] Creado ejecutable silencioso: $batPath" -ForegroundColor Green
+    Write-Host "  [OK] Created silent launcher: $batPath" -ForegroundColor Green
 
-    # Copiar local o descargar agystatusline.js desde GitHub
+    # Copy local or download agystatusline.js from GitHub
     $repoJsUrl = "https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.js"
     $localJsFile = $null
 
@@ -81,17 +81,17 @@
 
     if ($localJsFile) {
         Copy-Item -Path $localJsFile -Destination $jsPath -Force
-        Write-Host "  [OK] Copiado agystatusline.js local a hooks." -ForegroundColor Green
+        Write-Host "  [OK] Copied local agystatusline.js to hooks." -ForegroundColor Green
     } else {
         try {
             Invoke-WebRequest -Uri $repoJsUrl -OutFile $jsPath -UseBasicParsing
-            Write-Host "  [OK] Descargado agystatusline.js desde GitHub." -ForegroundColor Green
+            Write-Host "  [OK] Downloaded agystatusline.js from GitHub." -ForegroundColor Green
         } catch {
-            Write-Host "  [!] Error al descargar agystatusline.js de GitHub: $_" -ForegroundColor Red
+            Write-Host "  [!] Error downloading agystatusline.js from GitHub: $_" -ForegroundColor Red
         }
     }
 
-    # Actualizar settings.json de Antigravity CLI automáticamente
+    # Automatically update Antigravity CLI settings.json
     try {
         if (Test-Path $settingsPath) {
             $rawSettings = Get-Content -Path $settingsPath -Raw
@@ -112,13 +112,13 @@
         $jsonObj | Add-Member -MemberType NoteProperty -Name "statusLine" -Value $statusObj -Force
         $jsonString = ConvertTo-Json $jsonObj -Depth 10
         [System.IO.File]::WriteAllText($settingsPath, $jsonString)
-        Write-Host "  [OK] Configuración activada automáticamente en: $settingsPath" -ForegroundColor Green
+        Write-Host "  [OK] Configuration automatically enabled in: $settingsPath" -ForegroundColor Green
     } catch {
-        Write-Host "  [!] No se pudo actualizar settings.json automáticamente: $_" -ForegroundColor Yellow
+        Write-Host "  [!] Failed to update settings.json automatically: $_" -ForegroundColor Yellow
     }
 
     Write-Host "`n========================================================" -ForegroundColor Cyan
-    Write-Host "   agystatusline instalado y activado exitosamente!   " -ForegroundColor Green
+    Write-Host "  agystatusline successfully installed and enabled!   " -ForegroundColor Green
     Write-Host "========================================================" -ForegroundColor Cyan
     Write-Host ""
 }
