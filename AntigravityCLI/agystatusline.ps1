@@ -64,12 +64,21 @@ $batContent = $batLine1 + "`r`n" + $batLine2 + "`r`n"
 [System.IO.File]::WriteAllText($batPath, $batContent)
 Write-Host "  [OK] Creado ejecutable silencioso: $batPath" -ForegroundColor Green
 
-# Copiar/Descargar agystatusline.js a hooks
+# Copiar local o descargar agystatusline.js desde GitHub
 $repoJsUrl = "https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.js"
-$localScriptDir = Split-Path $MyInvocation.MyCommand.Path -Parent
-$localJsFile = if ($localScriptDir) { Join-Path $localScriptDir "agystatusline.js" } else { "" }
+$localJsFile = $null
 
-if ($localJsFile -and (Test-Path $localJsFile)) {
+if ($MyInvocation -and $MyInvocation.MyCommand -and $MyInvocation.MyCommand.Path) {
+    $localScriptDir = Split-Path $MyInvocation.MyCommand.Path -Parent
+    if ($localScriptDir) {
+        $candidate = Join-Path $localScriptDir "agystatusline.js"
+        if (Test-Path $candidate) {
+            $localJsFile = $candidate
+        }
+    }
+}
+
+if ($localJsFile) {
     Copy-Item -Path $localJsFile -Destination $jsPath -Force
     Write-Host "  [OK] Copiado agystatusline.js local a hooks." -ForegroundColor Green
 } else {
@@ -77,7 +86,7 @@ if ($localJsFile -and (Test-Path $localJsFile)) {
         Invoke-WebRequest -Uri $repoJsUrl -OutFile $jsPath -UseBasicParsing
         Write-Host "  [OK] Descargado agystatusline.js desde GitHub." -ForegroundColor Green
     } catch {
-        Write-Host "  [!] Error al descargar agystatusline.js de GitHub." -ForegroundColor Red
+        Write-Host "  [!] Error al descargar agystatusline.js de GitHub: $_" -ForegroundColor Red
     }
 }
 
@@ -85,9 +94,17 @@ if ($localJsFile -and (Test-Path $localJsFile)) {
 try {
     if (Test-Path $settingsPath) {
         $rawSettings = Get-Content -Path $settingsPath -Raw
-        $jsonObj = ConvertFrom-Json $rawSettings
+        if ($rawSettings) {
+            $jsonObj = ConvertFrom-Json $rawSettings
+        } else {
+            $jsonObj = [PSCustomObject]@{}
+        }
     } else {
         $jsonObj = [PSCustomObject]@{}
+        $parentDir = Split-Path $settingsPath -Parent
+        if (-not (Test-Path $parentDir)) {
+            New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
+        }
     }
 
     $statusObj = [PSCustomObject]@{
@@ -100,7 +117,7 @@ try {
     [System.IO.File]::WriteAllText($settingsPath, $jsonString)
     Write-Host "  [OK] Configuración activada automáticamente en: $settingsPath" -ForegroundColor Green
 } catch {
-    Write-Host "  [!] No se pudo actualizar settings.json automáticamente." -ForegroundColor Yellow
+    Write-Host "  [!] No se pudo actualizar settings.json automáticamente: $_" -ForegroundColor Yellow
 }
 
 Write-Host "`n========================================================" -ForegroundColor Cyan
