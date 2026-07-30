@@ -143,6 +143,23 @@ for d in "$HOME"/.claude-*; do
     EXIST_NAMES+=("${d##*/.claude-}"); EXIST_DIRS+=("$d")
 done
 
+# Detect a single-session setup: the plain "claude" config dir (~/.claude)
+# already wired to ccstatusline, with no per-account alias involved. Tracked
+# with the empty-string sentinel name throughout this script.
+has_ccs_statusline() {
+    local f="$1/settings.json"
+    [ -f "$f" ] || return 1
+    node -e '
+        const fs=require("fs");
+        let d={}; try{d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));}catch(e){process.exit(1);}
+        process.exit((d.statusLine && typeof d.statusLine.command==="string" && d.statusLine.command.includes("ccstatusline")) ? 0 : 1);
+    ' "$f"
+}
+DEFAULT_CFGDIR="$HOME/.claude"
+if has_ccs_statusline "$DEFAULT_CFGDIR"; then
+    EXIST_NAMES+=(""); EXIST_DIRS+=("$DEFAULT_CFGDIR")
+fi
+
 uninstall_ccstatusline() {
     section "Uninstalling ccstatusline"
     if [ "$CCSTATUSLINE_INSTALLED" != true ] && [ "${#EXIST_NAMES[@]}" -eq 0 ]; then
@@ -159,9 +176,9 @@ uninstall_ccstatusline() {
                 let d={}; try{d=JSON.parse(fs.readFileSync(f,"utf8"));}catch(e){process.exit(0);}
                 delete d.statusLine; fs.writeFileSync(f,JSON.stringify(d,null,2));
             ' "$d/settings.json"
-            ok "Removed statusLine from $d/settings.json"
+            if [ -z "$name" ]; then ok "Removed statusLine from default $d/settings.json"; else ok "Removed statusLine from $d/settings.json"; fi
         fi
-        if [ -f "$SHELL_RC" ]; then
+        if [ -n "$name" ] && [ -f "$SHELL_RC" ]; then
             [ "$PLATFORM" = "macos" ] && sed -i '' "/claude-$name()/d" "$SHELL_RC" 2>/dev/null || sed -i "/claude-$name()/d" "$SHELL_RC" 2>/dev/null
             ok "Removed alias claude-$name from $SHELL_RC"
         fi
@@ -178,7 +195,9 @@ uninstall_ccstatusline() {
 MODE="fresh"
 if [ "$CCSTATUSLINE_INSTALLED" = true ]; then
     section "Existing installation detected"
-    for name in "${EXIST_NAMES[@]}"; do ok "Active account: '$name'"; done
+    for name in "${EXIST_NAMES[@]}"; do
+        if [ -z "$name" ]; then ok "Active session: default (plain 'claude', no alias)"; else ok "Active account: '$name'"; fi
+    done
     echo
     echo "  What would you like to do?"
     echo "    1) Repair aliases and update statusline (Recommended)"
@@ -235,11 +254,18 @@ configure_account_slots() {
 if [ "$MODE" = "fresh" ] || [ "$MODE" = "reset" ]; then
     section "How many Claude Code accounts will you use?"
     read -rp "  Amount [2]: " NCUENTAS
-    configure_account_slots "${NCUENTAS:-2}"
+    NCUENTAS="${NCUENTAS:-2}"
+    if [ "$NCUENTAS" = "1" ]; then
+        info "Single session selected — keeping the standard 'claude' command and ~/.claude config (no new name/alias)."
+        add_unique_cfgdir "$HOME/.claude" ""
+    else
+        configure_account_slots "$NCUENTAS"
+    fi
 else
     for i in "${!EXIST_NAMES[@]}"; do
-        add_unique_cfgdir "${EXIST_DIRS[$i]}" "${EXIST_NAMES[$i]}"
-        ensure_account_extras "${EXIST_NAMES[$i]}" "${EXIST_DIRS[$i]}"
+        name="${EXIST_NAMES[$i]}"; dir="${EXIST_DIRS[$i]}"
+        add_unique_cfgdir "$dir" "$name"
+        [ -n "$name" ] && ensure_account_extras "$name" "$dir"
     done
 fi
 
@@ -433,8 +459,15 @@ done
 
 echo
 echo "${C_BOLD}${C_GREEN}== Setup ready for SSH ==${C_RESET}"
-echo "1. Run: source $SHELL_RC"
-echo "2. Open a fresh session with each corresponding alias."
+HAS_DEFAULT=false
+for n in "${ALL_CFG_NAMES[@]}"; do [ -z "$n" ] && HAS_DEFAULT=true; done
+if [ "$HAS_DEFAULT" = true ] && [ "${#ALL_CFG_NAMES[@]}" -eq 1 ]; then
+    echo "1. Open a fresh 'claude' session — no alias needed, it uses ~/.claude as always."
+else
+    echo "1. Run: source $SHELL_RC"
+    echo "2. Open a fresh session with each corresponding alias."
+    [ "$HAS_DEFAULT" = true ] && echo "   (the default session keeps using plain 'claude' — no alias for it)"
+fi
 if [ "$NERD_FONT_INSTALLED_NOW" = true ]; then
     echo
     warn "Set your terminal's font to 'Hack Nerd Font Mono' (Terminal.app: Settings > Profiles > Text; iTerm2: Settings > Profiles > Text) so the statusline separators render correctly instead of as boxes."

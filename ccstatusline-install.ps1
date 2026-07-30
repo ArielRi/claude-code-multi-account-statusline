@@ -108,6 +108,23 @@ foreach ($d in $existDirsRaw) {
     $ExistDirs += $d.FullName
 }
 
+# Detect a single-session setup: the plain "claude" config dir (~\.claude)
+# already wired to ccstatusline, with no per-account alias involved. Tracked
+# with the empty-string sentinel name throughout this script.
+function Test-CcsStatusLine([string]$dir) {
+    $f = Join-Path $dir "settings.json"
+    if (-not (Test-Path $f)) { return $false }
+    try {
+        $s = Get-Content $f -Raw | ConvertFrom-Json
+        return [bool]($s.statusLine -and $s.statusLine.command -and $s.statusLine.command -like "*ccstatusline*")
+    } catch { return $false }
+}
+$DefaultCfgDir = Join-Path $HOME ".claude"
+if (Test-CcsStatusLine $DefaultCfgDir) {
+    $ExistNames += ""
+    $ExistDirs += $DefaultCfgDir
+}
+
 # ============================================================
 # Uninstall
 # ============================================================
@@ -147,8 +164,10 @@ function Invoke-Uninstall {
                 Ok "Removed statusLine from $settingsFile"
             } catch { }
         }
-        Remove-AliasBlock $name
-        Ok "Removed alias claude-$name from PowerShell profiles"
+        if (-not [string]::IsNullOrEmpty($name)) {
+            Remove-AliasBlock $name
+            Ok "Removed alias claude-$name from PowerShell profiles"
+        }
     }
     if (Test-Path $CcstatusDir) {
         Remove-Item -Recurse -Force $CcstatusDir
@@ -170,7 +189,9 @@ if ($Uninstall) { Invoke-Uninstall }
 $Mode = "fresh"
 if ($CcstatuslineInstalled) {
     Section "Existing installation detected"
-    foreach ($n in $ExistNames) { Ok "Active account: '$n'" }
+    foreach ($n in $ExistNames) {
+        if ([string]::IsNullOrEmpty($n)) { Ok "Active session: default (plain 'claude', no alias)" } else { Ok "Active account: '$n'" }
+    }
     Write-Host ""
     Write-Host "  What would you like to do?"
     Write-Host "    1) Repair aliases and update statusline (Recommended)"
@@ -235,11 +256,17 @@ if ($Mode -eq "fresh" -or $Mode -eq "reset") {
     Section "How many Claude Code accounts will you use?"
     $nCuentasRaw = Read-Host "  Amount [2]"
     $nCuentas = if ([string]::IsNullOrWhiteSpace($nCuentasRaw)) { 2 } else { [int]$nCuentasRaw }
-    Set-AccountSlots $nCuentas
+    if ($nCuentas -eq 1) {
+        Info "Single session selected — keeping the standard 'claude' command and ~\.claude config (no new name/alias)."
+        Add-UniqueCfgDir $DefaultCfgDir ""
+    } else {
+        Set-AccountSlots $nCuentas
+    }
 } else {
     for ($i = 0; $i -lt $ExistNames.Count; $i++) {
-        Add-UniqueCfgDir $ExistDirs[$i] $ExistNames[$i]
-        Ensure-AccountExtras $ExistNames[$i] $ExistDirs[$i]
+        $name = $ExistNames[$i]; $dir = $ExistDirs[$i]
+        Add-UniqueCfgDir $dir $name
+        if (-not [string]::IsNullOrEmpty($name)) { Ensure-AccountExtras $name $dir }
     }
 }
 
@@ -488,7 +515,13 @@ foreach ($d in $AllCfgDirs) {
 
 Write-Host ""
 Write-Host "== Setup ready ==" -ForegroundColor Green
-Write-Host "1. Open a new terminal (Windows PowerShell or PowerShell 7 — aliases were added to both)."
-Write-Host "2. Open a fresh session with each corresponding alias."
+$HasDefault = $AllCfgNames | Where-Object { [string]::IsNullOrEmpty($_) }
+if ($HasDefault -and $AllCfgNames.Count -eq 1) {
+    Write-Host "1. Open a fresh 'claude' session — no alias needed, it uses ~\.claude as always."
+} else {
+    Write-Host "1. Open a new terminal (Windows PowerShell or PowerShell 7 — aliases were added to both)."
+    Write-Host "2. Open a fresh session with each corresponding alias."
+    if ($HasDefault) { Write-Host "   (the default session keeps using plain 'claude' — no alias for it)" }
+}
 Write-Host ""
 Info "To uninstall later, run: .\ccstatusline-install.ps1 -Uninstall"
