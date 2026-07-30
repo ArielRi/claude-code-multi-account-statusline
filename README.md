@@ -56,7 +56,7 @@ If script execution is blocked, run once: `Set-ExecutionPolicy -Scope CurrentUse
 Instala y configura automáticamente el statusline Powerline (`agystatusline`) en 2 líneas para **Antigravity CLI**:
 
 ```powershell
-irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.ps1 | iex
+iex (irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.ps1)
 ```
 
 ### Prefer to review the script first?
