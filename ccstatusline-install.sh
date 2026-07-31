@@ -40,13 +40,90 @@ SHELL_NAME="$(basename "${SHELL:-bash}")"
 
 check_tool() { command -v "$1" >/dev/null 2>&1 || { fail "Missing '$1'. $2"; return 1; }; }
 
+NODE_STANDALONE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ccstatusline-node"
+NODE_STANDALONE_MARKER="# ccstatusline: standalone Node.js (no package manager required)"
+NODE_STANDALONE_INSTALLED_NOW=false
+
+# Installs Node.js from the official prebuilt tarballs at nodejs.org — no
+# Homebrew, no system package manager, no sudo. Used whenever no such manager
+# is available (or, on macOS, Homebrew specifically isn't installed).
+install_node_standalone() {
+    local os_name arch_name uname_m tmp_dir index_json version file url shasums_url \
+          expected_sum actual_sum node_home shell_bin
+    case "$PLATFORM" in
+        macos) os_name="darwin" ;;
+        linux) os_name="linux" ;;
+        *) return 1 ;;
+    esac
+    uname_m="$(uname -m)"
+    case "$uname_m" in
+        arm64|aarch64) arch_name="arm64" ;;
+        x86_64|amd64)  arch_name="x64" ;;
+        *) fail "Unsupported CPU architecture for standalone Node.js install: $uname_m"; return 1 ;;
+    esac
+
+    tmp_dir=$(mktemp -d) || return 1
+    index_json="$tmp_dir/index.json"
+    if ! curl -fsSL "https://nodejs.org/dist/index.json" -o "$index_json"; then
+        fail "Could not reach nodejs.org to look up the latest Node.js version."
+        rm -rf "$tmp_dir"; return 1
+    fi
+    # index.json has one release object per line, newest first; the first
+    # line whose "lts" field is a quoted string (not the boolean false) is
+    # the latest LTS release.
+    version=$(grep -m1 '"lts":"' "$index_json" | grep -o '"version":"[^"]*"' | cut -d'"' -f4)
+    if [ -z "$version" ]; then
+        fail "Could not determine the latest Node.js LTS version."
+        rm -rf "$tmp_dir"; return 1
+    fi
+    info "Installing Node.js $version standalone (from nodejs.org, no package manager)"
+
+    file="node-${version}-${os_name}-${arch_name}.tar.gz"
+    url="https://nodejs.org/dist/${version}/${file}"
+    shasums_url="https://nodejs.org/dist/${version}/SHASUMS256.txt"
+    if ! curl -fsSL "$url" -o "$tmp_dir/$file"; then
+        fail "Could not download $file"; rm -rf "$tmp_dir"; return 1
+    fi
+    if ! curl -fsSL "$shasums_url" -o "$tmp_dir/SHASUMS256.txt"; then
+        fail "Could not download SHASUMS256.txt to verify the Node.js download."
+        rm -rf "$tmp_dir"; return 1
+    fi
+    expected_sum=$(grep " $file\$" "$tmp_dir/SHASUMS256.txt" | awk '{print $1}')
+    if command -v shasum >/dev/null 2>&1; then actual_sum=$(shasum -a 256 "$tmp_dir/$file" | awk '{print $1}')
+    else actual_sum=$(sha256sum "$tmp_dir/$file" | awk '{print $1}')
+    fi
+    if [ -z "$expected_sum" ] || [ "$expected_sum" != "$actual_sum" ]; then
+        fail "Checksum mismatch for $file — aborting Node.js install."
+        rm -rf "$tmp_dir"; return 1
+    fi
+
+    mkdir -p "$NODE_STANDALONE_DIR"
+    rm -rf "${NODE_STANDALONE_DIR:?}/node-${os_name}-${arch_name}"
+    tar -xzf "$tmp_dir/$file" -C "$NODE_STANDALONE_DIR"
+    mv "$NODE_STANDALONE_DIR/node-${version}-${os_name}-${arch_name}" "$NODE_STANDALONE_DIR/node-${os_name}-${arch_name}"
+    rm -rf "$tmp_dir"
+
+    node_home="$NODE_STANDALONE_DIR/node-${os_name}-${arch_name}"
+    export PATH="$node_home/bin:$PATH"
+
+    touch "$SHELL_RC"
+    [ "$PLATFORM" = "macos" ] && sed -i '' "/^# ccstatusline: standalone Node.js/,+1d" "$SHELL_RC" 2>/dev/null \
+        || sed -i "/^# ccstatusline: standalone Node.js/,+1d" "$SHELL_RC" 2>/dev/null
+    { echo ""; echo "$NODE_STANDALONE_MARKER"; echo "export PATH=\"$node_home/bin:\$PATH\""; } >>"$SHELL_RC"
+    NODE_STANDALONE_INSTALLED_NOW=true
+}
+
 ensure_node() {
     command -v node >/dev/null 2>&1 && { ok "Node.js detected ($(node -v))"; return 0; }
     warn "Node.js not found. Installing it (needed for npx and JSON parsing)..."
     case "$PLATFORM" in
         macos)
-            command -v brew >/dev/null 2>&1 && brew install node \
-                || { fail "Homebrew not found. Install Node.js manually: https://nodejs.org/"; return 1; }
+            if command -v brew >/dev/null 2>&1; then
+                brew install node
+            else
+                info "Homebrew not found — installing Node.js directly from nodejs.org instead."
+                install_node_standalone
+            fi
             ;;
         linux)
             if command -v apt-get >/dev/null 2>&1; then sudo apt-get update && sudo apt-get install -y nodejs npm
@@ -54,12 +131,17 @@ ensure_node() {
             elif command -v yum >/dev/null 2>&1; then sudo yum install -y nodejs npm
             elif command -v pacman >/dev/null 2>&1; then sudo pacman -Sy --noconfirm nodejs npm
             elif command -v apk >/dev/null 2>&1; then sudo apk add --no-cache nodejs npm
-            else fail "No supported package manager found. Install Node.js manually: https://nodejs.org/"; return 1
+            else
+                info "No supported package manager found — installing Node.js directly from nodejs.org instead."
+                install_node_standalone
             fi
             ;;
     esac
     command -v node >/dev/null 2>&1 || { fail "Node.js installation failed."; return 1; }
     ok "Node.js installed successfully ($(node -v))"
+    if [ "$NODE_STANDALONE_INSTALLED_NOW" = true ]; then
+        warn "Installed Node.js standalone to $NODE_STANDALONE_DIR — added to PATH in $SHELL_RC (run 'source $SHELL_RC' or open a new terminal so other tools can find it too)."
+    fi
 }
 
 NERD_FONT_URL="https://github.com/ryanoasis/nerd-fonts/releases/latest/download/Hack.zip"
