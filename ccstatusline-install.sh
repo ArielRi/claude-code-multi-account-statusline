@@ -382,6 +382,13 @@ EOF
 # ============================================================
 cat >"$CCSTATUS_DIR/usage.sh" <<'USAGE_EOF'
 #!/usr/bin/env bash
+# Force Node to never emit ANSI color codes, no matter what the parent
+# process (Claude Code, CI, etc.) leaves in FORCE_COLOR/NO_COLOR. Node
+# prioritizes FORCE_COLOR over NO_COLOR, so if the invoking process has
+# FORCE_COLOR set, console.log(number)/(boolean) below get wrapped in
+# color escapes that corrupt the value once captured via "$(...)" and fed
+# to awk — silently rounding percentages to 0 instead of erroring.
+export FORCE_COLOR=0
 UNAME_S="$(uname -s)"
 CACHE_KEY=$(tr -c 'A-Za-z0-9' '_' <<<"${CLAUDE_CONFIG_DIR:-default}")
 CACHE_FILE="${TMPDIR:-/tmp}/ccstatusline-usage-cache-${CACHE_KEY}.json"
