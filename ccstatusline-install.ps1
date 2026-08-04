@@ -451,9 +451,14 @@ function Get-NextMonthResetIn {
     return "${m}m"
 }
 
+function Get-WindowSeconds($key) {
+    if ($key -like "*five_hour*") { return 18000 }
+    if ($key -like "*seven_day*") { return 604800 }
+    return 18000
+}
+
 $Out = ""
-$Buckets = ""
-$MaxPct = 0
+$Parts = @()
 foreach ($b in @(
     @{ key = "five_hour"; label = "5h" },
     @{ key = "seven_day"; label = "7d" },
@@ -462,16 +467,45 @@ foreach ($b in @(
     $val = $Data.($b.key).utilization
     if ($null -eq $val) { continue }
     $pct = [math]::Round([double]$val)
-    $reset = Format-ResetIn $Data.($b.key).resets_at
-    $seg = " $($b.label):$pct%"
+    $resetsAt = $Data.($b.key).resets_at
+
+    $resetSecs = 0
+    if ($resetsAt) {
+        try {
+            $dt = [datetime]::Parse($resetsAt).ToUniversalTime()
+            $diff = $dt - [datetime]::UtcNow
+            if ($diff.TotalSeconds -gt 0) {
+                $resetSecs = [math]::Floor($diff.TotalSeconds)
+            }
+        } catch {}
+    }
+
+    $windowSecs = Get-WindowSeconds $b.key
+    $expectedPct = 100.0
+    if ($resetSecs -gt 0 -and $windowSecs -gt 0) {
+        $elapsedSecs = [math]::Max(0, $windowSecs - $resetSecs)
+        $expectedPct = ($elapsedSecs / $windowSecs) * 100.0
+    }
+
+    $baselineExpected = [math]::Max(5.0, $expectedPct)
+    $greenLimit = $baselineExpected * 0.90
+    $yellowLimit = $baselineExpected * 1.00
+
+    $icon = "🟢"
+    if ($pct -gt $yellowLimit -or $pct -ge 90) {
+        $icon = "🔴"
+    } elseif ($pct -gt $greenLimit) {
+        $icon = "🟡"
+    }
+
+    $reset = Format-ResetIn $resetsAt
+    $seg = "$icon $($b.label):$pct%"
     if ($reset -ne "") { $seg += "(⏳$reset)" }
-    $Buckets += $seg
-    if ($pct -gt $MaxPct) { $MaxPct = $pct }
+    $Parts += $seg
 }
 
-if ($Buckets -ne "") {
-    $icon = if ($MaxPct -ge 90) { "🔴" } elseif ($MaxPct -ge 70) { "🟡" } else { "🟢" }
-    $Out = "$icon$Buckets"
+if ($Parts.Count -gt 0) {
+    $Out = $Parts -join " | "
 } elseif ($Data.spend -and $Data.spend.enabled -eq $true) {
     $usedMinor = if ($null -ne $Data.spend.used.amount_minor) { [double]$Data.spend.used.amount_minor } else { 0 }
     $limitMinor = if ($null -ne $Data.spend.limit.amount_minor) { [double]$Data.spend.limit.amount_minor } else { 0 }

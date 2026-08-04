@@ -56,15 +56,62 @@ process.stdin.on('end', () => {
       return `${mins}m`;
     }
 
+    let maxSeverity = 0; // 0: GREEN, 1: YELLOW, 2: RED
+
+    function getWindowSeconds(label, bucket) {
+      if (bucket.window_seconds) return bucket.window_seconds;
+      if (bucket.duration_seconds) return bucket.duration_seconds;
+      const l = (label || '').toLowerCase();
+      if (l.includes('5h')) return 5 * 3600;
+      if (l.includes('7d') || l.includes('weekly')) return 7 * 86400;
+      if (l.includes('1d') || l.includes('daily')) return 24 * 3600;
+      
+      const resetSecs = bucket.reset_in_seconds || bucket.resets_in_seconds || 0;
+      if (resetSecs > 5 * 3600) return 7 * 86400;
+      return 5 * 3600;
+    }
+
     function formatBucket(label, bucket) {
       if (!bucket) return null;
-      let remainingPct = bucket.remaining_percentage ?? 
-        (bucket.remaining_fraction !== undefined ? bucket.remaining_fraction * 100 : 100);
-      
-      let usedPct = Math.max(0, Math.min(100, Math.round(100 - remainingPct)));
-      let timeStr = formatTime(bucket.reset_in_seconds);
+      let usedPct = 0;
+      if (typeof bucket.used_percentage === 'number') {
+        usedPct = bucket.used_percentage;
+      } else if (typeof bucket.used_fraction === 'number') {
+        usedPct = bucket.used_fraction * 100;
+      } else if (typeof bucket.utilization === 'number') {
+        usedPct = bucket.utilization <= 1 ? bucket.utilization * 100 : bucket.utilization;
+      } else {
+        let remainingPct = bucket.remaining_percentage ?? 
+          (bucket.remaining_fraction !== undefined ? bucket.remaining_fraction * 100 : 100);
+        usedPct = 100 - remainingPct;
+      }
+
+      usedPct = Math.max(0, Math.min(100, Math.round(usedPct)));
+
+      const resetSecs = bucket.reset_in_seconds || bucket.resets_in_seconds || 0;
+      const windowSecs = getWindowSeconds(label, bucket);
+
+      let expectedPct = 100;
+      if (resetSecs > 0 && windowSecs > 0) {
+        const elapsedSecs = Math.max(0, windowSecs - resetSecs);
+        expectedPct = (elapsedSecs / windowSecs) * 100;
+      }
+
+      // Minimum baseline of 5% to prevent false alarms right after a window reset
+      const baselineExpected = Math.max(5, expectedPct);
+      const greenLimit = baselineExpected * 0.90;
+      const yellowLimit = baselineExpected * 1.00;
+
+      let icon = '🟢';
+      if (usedPct > yellowLimit || usedPct >= 90) {
+        icon = '🔴'; // RED: Exceeds 100% of expected budget for elapsed time, or total quota >= 90%
+      } else if (usedPct > greenLimit) {
+        icon = '🟡'; // YELLOW: Between 90% and 100% of expected budget for elapsed time
+      }
+
+      let timeStr = formatTime(resetSecs);
       let timeTag = timeStr ? `(⌛${timeStr})` : '';
-      return `${label}:${usedPct}%${timeTag}`;
+      return `${icon} ${label}:${usedPct}%${timeTag}`;
     }
 
     const b5h = qObj['gemini-5h'] || qObj['5h'] || qObj['3p-5h'];
@@ -88,8 +135,7 @@ process.stdin.on('end', () => {
       });
     }
 
-    let usageContent = quotaParts.length > 0 ? quotaParts.join(' ') : '5h:0%(⌛5h0m) 7d:0%(⌛7d0h)';
-    let usageStr = `🟡 ${usageContent}`;
+    let usageStr = quotaParts.length > 0 ? quotaParts.join(' | ') : '🟢 5h:0%(⌛5h0m) | 🟢 7d:0%(⌛7d0h)';
 
     // 4. Tiempo de sesión real
     let sessionMins = 0;
@@ -136,6 +182,6 @@ process.stdin.on('end', () => {
 
     console.log(`${line1}\n${line2}`);
   } catch (err) {
-    console.log(`Gemini | 0.0% | 🟡 5h:0%(⌛5h0m) 7d:0%(⌛7d0h) | 0m\n${os.homedir()}`);
+    console.log(`Gemini | 0.0% | 🟢 5h:0%(⌛5h0m) | 🟢 7d:0%(⌛7d0h) | 0m\n${os.homedir()}`);
   }
 });

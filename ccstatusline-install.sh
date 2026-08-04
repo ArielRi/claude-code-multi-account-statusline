@@ -496,41 +496,78 @@ fi
 DATA=$(cat "$CACHE_FILE" 2>/dev/null)
 [ -z "$DATA" ] && exit 0
 
-OUT=""
-# Non-enterprise (Pro/Max) accounts expose 5h/7d rate-limit windows in
-# five_hour/seven_day; enterprise accounts don't get those windows at all and
-# instead track a dollar spend cap via "spend" — so bucket presence, not
-# spend.enabled (which is true for both account types), is what tells them apart.
-BUCKETS=""; MAXPCT=0
-for pair in "five_hour:5h" "seven_day:7d" "seven_day_sonnet:son"; do
-    key="${pair%%:*}"; label="${pair##*:}"
-    val=$(jval "${key}.utilization" <<<"$DATA")
-    [ -z "$val" ] && continue
-    pct=$(awk -v v="$val" 'BEGIN{printf "%.0f", v}')
-    RESET=$(jrst "${key}.resets_at" <<<"$DATA")
-    SEG=" ${label}:${pct}%"
-    [ -n "$RESET" ] && SEG="${SEG}(⏳${RESET})"
-    BUCKETS="$BUCKETS$SEG"
-    [ "$pct" -gt "$MAXPCT" ] && MAXPCT=$pct
-done
+node -e '
+const raw = process.argv[1] || "";
+try {
+  const data = JSON.parse(raw);
+  function formatTime(ms) {
+    if (!ms || ms <= 0) return "";
+    const totalMin = Math.round(ms / 60000);
+    const d = Math.floor(totalMin / 1440), h = Math.floor((totalMin % 1440) / 60), m = totalMin % 60;
+    return d > 0 ? `${d}d${h}h` : (h > 0 ? `${h}h${m}m` : `${m}m`);
+  }
 
-if [ -n "$BUCKETS" ]; then
-    [ "$MAXPCT" -ge 90 ] && ICON="🔴" || { [ "$MAXPCT" -ge 70 ] && ICON="🟡" || ICON="🟢"; }
-    OUT="$ICON$BUCKETS"
-else
-    SPEND_ENABLED=$(jval "spend.enabled" "false" <<<"$DATA")
-    if [ "$SPEND_ENABLED" = "true" ]; then
-        USED=$(awk -v m="$(jval "spend.used.amount_minor" "0" <<<"$DATA")" 'BEGIN{printf "%.2f", m/100}')
-        LIMIT=$(awk -v m="$(jval "spend.limit.amount_minor" "0" <<<"$DATA")" 'BEGIN{printf "%.2f", m/100}')
-        PERCENT=$(awk -v u="$USED" -v l="$LIMIT" 'BEGIN{ if (l>0) printf "%.0f", (u/l*100); else print 0 }')
-        [ "$PERCENT" -ge 90 ] && ICON="🔴" || { [ "$PERCENT" -ge 70 ] && ICON="🟡" || ICON="🟢"; }
-        OUT="$ICON \$${USED}/\$${LIMIT} (${PERCENT}%)"
-        RESET=$(jnextmonth)
-        [ -n "$RESET" ] && OUT="$OUT (⏳${RESET})"
-    fi
-fi
-[ -z "$OUT" ] && exit 0
-echo "$OUT"
+  function getWindowSeconds(key) {
+    if (key.includes("five_hour")) return 5 * 3600;
+    if (key.includes("seven_day")) return 7 * 86400;
+    return 5 * 3600;
+  }
+
+  const buckets = [
+    { key: "five_hour", label: "5h" },
+    { key: "seven_day", label: "7d" },
+    { key: "seven_day_sonnet", label: "son" }
+  ];
+
+  let parts = [];
+  for (const b of buckets) {
+    const item = data[b.key];
+    if (!item || item.utilization == null) continue;
+    const usedPct = Math.max(0, Math.min(100, Math.round(item.utilization)));
+    const ms = item.resets_at ? new Date(item.resets_at).getTime() - Date.now() : 0;
+    const resetSecs = ms > 0 ? Math.floor(ms / 1000) : 0;
+    const windowSecs = getWindowSeconds(b.key);
+
+    let expectedPct = 100;
+    if (resetSecs > 0 && windowSecs > 0) {
+      const elapsedSecs = Math.max(0, windowSecs - resetSecs);
+      expectedPct = (elapsedSecs / windowSecs) * 100;
+    }
+
+    const baselineExpected = Math.max(5, expectedPct);
+    const greenLimit = baselineExpected * 0.90;
+    const yellowLimit = baselineExpected * 1.00;
+
+    let icon = "🟢";
+    if (usedPct > yellowLimit || usedPct >= 90) {
+      icon = "🔴";
+    } else if (usedPct > greenLimit) {
+      icon = "🟡";
+    }
+
+    const timeStr = formatTime(ms);
+    const timeTag = timeStr ? `(⌛${timeStr})` : "";
+    parts.push(`${icon} ${b.label}:${usedPct}%${timeTag}`);
+  }
+
+  if (parts.length > 0) {
+    console.log(parts.join(" | "));
+  } else if (data.spend && data.spend.enabled) {
+    const used = ((data.spend.used?.amount_minor || 0) / 100).toFixed(2);
+    const limit = ((data.spend.limit?.amount_minor || 0) / 100).toFixed(2);
+    const pct = limit > 0 ? Math.round((used / limit) * 100) : 0;
+    let icon = "🟢";
+    if (pct >= 90) icon = "🔴";
+    else if (pct >= 70) icon = "🟡";
+    
+    const now = new Date();
+    const target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 0, 0, 0));
+    const timeStr = formatTime(target.getTime() - now.getTime());
+    const timeTag = timeStr ? ` (⌛${timeStr})` : "";
+    console.log(`${icon} $${used}/$${limit} (${pct}%)${timeTag}`);
+  }
+} catch (e) {}
+' "$DATA"
 USAGE_EOF
 
 chmod +x "$CCSTATUS_DIR/usage.sh"
