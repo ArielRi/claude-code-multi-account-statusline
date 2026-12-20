@@ -366,9 +366,10 @@ add_unique_cfgdir() {
 }
 
 ensure_account_extras() {
-    local NOMBRE="$1" CFGDIR="$2"
+    local NOMBRE="$1" CFGDIR="$2" verb="added"
     touch "$SHELL_RC"
     link_shared_context "$CFGDIR"
+    grep -q "^claude-$NOMBRE()" "$SHELL_RC" && verb="updated"
     remove_generated_alias "$NOMBRE"
     if has_custom_alias "$NOMBRE"; then
         warn "Kept your own claude-$NOMBRE in $SHELL_RC — no alias added"; return 0
@@ -377,15 +378,15 @@ ensure_account_extras() {
     # Use the resolved real binary when we have one; otherwise call "claude"
     # plainly (no "command") so it still resolves through your own
     # function/alias — "command" would skip shell functions entirely.
+    [ -n "$(tail -c1 "$SHELL_RC")" ] && echo >>"$SHELL_RC"   # rc without a final newline
     {
-        echo ""
         if [ -n "$CLAUDE_REAL_BIN" ]; then
             echo "claude-$NOMBRE() { CLAUDE_CONFIG_DIR=\"$CFGDIR\" \"$CLAUDE_REAL_BIN\" \"\$@\"; }"
         else
             echo "claude-$NOMBRE() { CLAUDE_CONFIG_DIR=\"$CFGDIR\" claude \"\$@\"; }"
         fi
     } >>"$SHELL_RC"
-    ok "Alias added successfully: claude-$NOMBRE"
+    ok "Alias $verb: claude-$NOMBRE"
 }
 
 configure_account_slots() {

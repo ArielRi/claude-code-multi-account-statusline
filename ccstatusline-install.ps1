@@ -285,6 +285,10 @@ function Add-UniqueCfgDir([string]$dir, [string]$name) {
 }
 
 function Ensure-AccountExtras([string]$nombre, [string]$cfgDir) {
+    $verb = "added"
+    foreach ($p in $ProfilePaths) {
+        if ((Test-Path $p) -and (Select-String -Path $p -SimpleMatch "# ccstatusline-alias:$nombre start" -Quiet)) { $verb = "updated" }
+    }
     Remove-AliasBlock $nombre
 
     $claudeCall = if ($ClaudeRealBin) { "& `"$ClaudeRealBin`" @args" } else { "claude @args" }
@@ -304,7 +308,7 @@ function claude-$nombre {
         if (-not (Test-Path $p)) { New-Item -ItemType File -Path $p -Force | Out-Null }
         Add-Content -Path $p -Value $block
     }
-    Ok "Alias added successfully: claude-$nombre"
+    Ok "Alias ${verb}: claude-$nombre"
     Link-SharedContext $cfgDir
 }
 
