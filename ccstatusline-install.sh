@@ -286,6 +286,20 @@ unlink_shared_context() {
     done
 }
 
+# Deletes only the exact one-line aliases this script writes. A function of
+# your own with the same name (multi-line, extra env vars, ...) is left alone.
+remove_generated_alias() {
+    local pre="^claude-$1() { CLAUDE_CONFIG_DIR=\"[^\"]*\"" post='"$@"; }$'
+    if [ "$PLATFORM" = "macos" ]; then
+        sed -i '' -e "/$pre \"[^\"]*\" $post/d" -e "/$pre claude $post/d" "$SHELL_RC"
+    else
+        sed -i -e "/$pre \"[^\"]*\" $post/d" -e "/$pre claude $post/d" "$SHELL_RC"
+    fi
+}
+has_custom_alias() {
+    grep -qE "^[[:space:]]*((function[[:space:]]+)?claude-$1[[:space:]]*\(\)|function[[:space:]]+claude-$1([[:space:]{]|\$)|alias[[:space:]]+claude-$1=)" "$SHELL_RC"
+}
+
 uninstall_ccstatusline() {
     section "Uninstalling ccstatusline"
     if [ "$CCSTATUSLINE_INSTALLED" != true ] && [ "${#EXIST_NAMES[@]}" -eq 0 ]; then
@@ -305,8 +319,9 @@ uninstall_ccstatusline() {
             if [ -z "$name" ]; then ok "Removed statusLine from default $d/settings.json"; else ok "Removed statusLine from $d/settings.json"; fi
         fi
         if [ -n "$name" ] && [ -f "$SHELL_RC" ]; then
-            [ "$PLATFORM" = "macos" ] && sed -i '' "/claude-$name()/d" "$SHELL_RC" 2>/dev/null || sed -i "/claude-$name()/d" "$SHELL_RC" 2>/dev/null
-            ok "Removed alias claude-$name from $SHELL_RC"
+            remove_generated_alias "$name"
+            if has_custom_alias "$name"; then warn "Kept your own claude-$name in $SHELL_RC (not created by this script)"
+            else ok "Removed alias claude-$name from $SHELL_RC"; fi
         fi
         [ -n "$name" ] && unlink_shared_context "$d"
     done
@@ -348,7 +363,11 @@ add_unique_cfgdir() {
 ensure_account_extras() {
     local NOMBRE="$1" CFGDIR="$2"
     touch "$SHELL_RC"
-    [ "$PLATFORM" = "macos" ] && sed -i '' "/claude-$NOMBRE()/d" "$SHELL_RC" 2>/dev/null || sed -i "/claude-$NOMBRE()/d" "$SHELL_RC" 2>/dev/null
+    link_shared_context "$CFGDIR"
+    remove_generated_alias "$NOMBRE"
+    if has_custom_alias "$NOMBRE"; then
+        warn "Kept your own claude-$NOMBRE in $SHELL_RC — no alias added"; return 0
+    fi
 
     # Use the resolved real binary when we have one; otherwise call "claude"
     # plainly (no "command") so it still resolves through your own
@@ -362,7 +381,6 @@ ensure_account_extras() {
         fi
     } >>"$SHELL_RC"
     ok "Alias added successfully: claude-$NOMBRE"
-    link_shared_context "$CFGDIR"
 }
 
 configure_account_slots() {
