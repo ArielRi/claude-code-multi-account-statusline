@@ -206,7 +206,12 @@ resolve_claude_bin() {
 
     [ -z "$candidate" ] && return 1
     [ "${candidate#/}" != "$candidate" ] || return 1   # must be an absolute path
-    command -v readlink >/dev/null 2>&1 && candidate="$(readlink -f "$candidate" 2>/dev/null || readlink "$candidate" 2>/dev/null || echo "$candidate")"
+    # Keep the launcher path as is: Homebrew, the native installer and npm all
+    # repoint that symlink on update, while its target is a versioned path that
+    # goes away. Exception: fnm's launcher dir is per-shell, so resolve that one.
+    case "$candidate" in
+        */fnm_multishells/*) candidate="$(readlink -f "$candidate" 2>/dev/null || echo "$candidate")" ;;
+    esac
     [ -x "$candidate" ] || return 1
     CLAUDE_REAL_BIN="$candidate"
 }
