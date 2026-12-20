@@ -242,6 +242,50 @@ if has_ccs_statusline "$DEFAULT_CFGDIR"; then
     EXIST_NAMES+=(""); EXIST_DIRS+=("$DEFAULT_CFGDIR")
 fi
 
+# ============================================================
+# Shared instructions: ~/.claude/CLAUDE.md + ~/.claude/rules
+# ============================================================
+# With CLAUDE_CONFIG_DIR set, Claude Code stops loading these from ~/.claude,
+# so each profile links back to them. Everything else stays per profile.
+SHARED_IMPORT='@~/.claude/CLAUDE.md'
+
+link_shared_context() {
+    local CFGDIR="$1" item src dst bak
+    [ "$CFGDIR" -ef "$DEFAULT_CFGDIR" ] && return 0   # never link ~/.claude to itself
+    if ! mkdir -p "$DEFAULT_CFGDIR/rules" || ! { [ -e "$DEFAULT_CFGDIR/CLAUDE.md" ] || : >"$DEFAULT_CFGDIR/CLAUDE.md"; }; then
+        warn "Could not prepare $DEFAULT_CFGDIR — shared instructions not linked for $CFGDIR"; return 0
+    fi
+    for item in CLAUDE.md rules; do
+        src="$DEFAULT_CFGDIR/$item"; dst="$CFGDIR/$item"
+        [ "$dst" -ef "$src" ] && continue
+        if [ -L "$dst" ]; then
+            rm -f "$dst"
+        elif [ -f "$dst" ] && [ "$(head -n1 "$dst" | tr -d '\r')" = "$SHARED_IMPORT" ]; then
+            continue   # imports the shared file, plus maybe profile-only lines
+        elif [ -e "$dst" ]; then
+            bak="$dst.bak.$(date +%Y%m%d%H%M%S)"
+            mv "$dst" "$bak" || { warn "Could not back up $dst, leaving it as is"; continue; }
+            warn "Existing $dst moved to $bak — merge what you need into $src"
+        fi
+        if ln -s "$src" "$dst"; then ok "Linked $dst -> $src"; else warn "Could not link $dst -> $src"; fi
+    done
+}
+
+# Removes only what link_shared_context creates; never ~/.claude or backups.
+unlink_shared_context() {
+    local CFGDIR="$1" item dst
+    [ "$CFGDIR" -ef "$DEFAULT_CFGDIR" ] && return 0
+    for item in CLAUDE.md rules; do
+        dst="$CFGDIR/$item"
+        if [ -L "$dst" ]; then
+            [ "$(readlink "$dst")" = "$DEFAULT_CFGDIR/$item" ] || continue
+        else
+            [ -f "$dst" ] && [ "$(tr -d '\r' <"$dst")" = "$SHARED_IMPORT" ] || continue
+        fi
+        rm -f "$dst" && ok "Removed shared link $dst"
+    done
+}
+
 uninstall_ccstatusline() {
     section "Uninstalling ccstatusline"
     if [ "$CCSTATUSLINE_INSTALLED" != true ] && [ "${#EXIST_NAMES[@]}" -eq 0 ]; then
@@ -264,6 +308,7 @@ uninstall_ccstatusline() {
             [ "$PLATFORM" = "macos" ] && sed -i '' "/claude-$name()/d" "$SHELL_RC" 2>/dev/null || sed -i "/claude-$name()/d" "$SHELL_RC" 2>/dev/null
             ok "Removed alias claude-$name from $SHELL_RC"
         fi
+        [ -n "$name" ] && unlink_shared_context "$d"
     done
     [ -d "$CCSTATUS_DIR" ] && { rm -rf "$CCSTATUS_DIR"; ok "Removed $CCSTATUS_DIR"; }
 
@@ -317,6 +362,7 @@ ensure_account_extras() {
         fi
     } >>"$SHELL_RC"
     ok "Alias added successfully: claude-$NOMBRE"
+    link_shared_context "$CFGDIR"
 }
 
 configure_account_slots() {
@@ -593,6 +639,7 @@ else
     echo "1. Run: source $SHELL_RC"
     echo "2. Open a fresh session with each corresponding alias."
     [ "$HAS_DEFAULT" = true ] && echo "   (the default session keeps using plain 'claude' — no alias for it)"
+    echo "3. Edit shared instructions in ~/.claude/CLAUDE.md and ~/.claude/rules/ — verify with /memory inside each profile."
 fi
 if [ "$NERD_FONT_INSTALLED_NOW" = true ]; then
     echo

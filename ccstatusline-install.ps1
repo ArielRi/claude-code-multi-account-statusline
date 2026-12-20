@@ -126,6 +126,74 @@ if (Test-CcsStatusLine $DefaultCfgDir) {
 }
 
 # ============================================================
+# Shared instructions: ~\.claude\CLAUDE.md + ~\.claude\rules
+# ============================================================
+# With CLAUDE_CONFIG_DIR set, Claude Code stops loading these from ~\.claude,
+# so each profile points back to them. CLAUDE.md uses an import line because
+# file symlinks need admin/Developer Mode; rules uses a junction, which doesn't.
+$SharedImport = '@~/.claude/CLAUDE.md'
+
+function Test-LinkTo([string]$path, [string]$target) {
+    $it = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $it -or -not $it.LinkType) { return $false }
+    return ([string](@($it.Target)[0])).TrimEnd('\', '/') -eq $target.TrimEnd('\', '/')
+}
+
+function Link-SharedContext([string]$cfgDir) {
+    # Never link ~\.claude to itself
+    if ($cfgDir -eq $DefaultCfgDir -or (Test-LinkTo $cfgDir $DefaultCfgDir)) { return }
+    try {
+        $sharedRules = Join-Path $DefaultCfgDir "rules"
+        $sharedMd = Join-Path $DefaultCfgDir "CLAUDE.md"
+        if (-not (Test-Path -LiteralPath $sharedRules)) { New-Item -ItemType Directory -Path $sharedRules -Force | Out-Null }
+        if (-not (Test-Path -LiteralPath $sharedMd)) { New-Item -ItemType File -Path $sharedMd | Out-Null }
+
+        foreach ($item in @("CLAUDE.md", "rules")) {
+            $src = Join-Path $DefaultCfgDir $item
+            $dst = Join-Path $cfgDir $item
+            if ((Test-LinkTo $dst $src) -or (Test-LinkTo $src $dst)) { continue }
+            $it = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+            if ($it -and $it.LinkType -in @('SymbolicLink', 'Junction')) {
+                $it.Delete()   # removes the link only; Remove-Item can recurse into the target on 5.1
+            } elseif ($it) {
+                # Imports the shared file, plus maybe profile-only lines: keep it
+                if (-not $it.PSIsContainer -and ([System.IO.File]::ReadAllText($dst) -split '\r?\n')[0] -eq $SharedImport) { continue }
+                $bak = "$dst.bak.$(Get-Date -Format 'yyyyMMddHHmmss')"
+                Move-Item -LiteralPath $dst -Destination $bak
+                WarnMsg "Existing $dst moved to $bak — merge what you need into $src"
+            }
+            if ($item -eq "rules") {
+                New-Item -ItemType Junction -Path $dst -Value $src | Out-Null
+            } else {
+                [System.IO.File]::WriteAllText($dst, "$SharedImport`r`n")
+            }
+            Ok "Linked $dst -> $src"
+        }
+    } catch {
+        WarnMsg "Could not link shared instructions for ${cfgDir}: $($_.Exception.Message)"
+    }
+}
+
+# Removes only what Link-SharedContext creates; never ~\.claude or backups.
+function Unlink-SharedContext([string]$cfgDir) {
+    if ($cfgDir -eq $DefaultCfgDir -or (Test-LinkTo $cfgDir $DefaultCfgDir)) { return }
+    foreach ($item in @("CLAUDE.md", "rules")) {
+        $dst = Join-Path $cfgDir $item
+        $it = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+        if (-not $it) { continue }
+        try {
+            $isImport = -not $it.LinkType -and -not $it.PSIsContainer -and [System.IO.File]::ReadAllText($dst).Trim() -eq $SharedImport
+            if ($isImport -or (Test-LinkTo $dst (Join-Path $DefaultCfgDir $item))) {
+                $it.Delete()
+                Ok "Removed shared link $dst"
+            }
+        } catch {
+            WarnMsg "Could not remove ${dst}: $($_.Exception.Message)"
+        }
+    }
+}
+
+# ============================================================
 # Uninstall
 # ============================================================
 function Remove-AliasBlock([string]$name) {
@@ -167,6 +235,7 @@ function Invoke-Uninstall {
         if (-not [string]::IsNullOrEmpty($name)) {
             Remove-AliasBlock $name
             Ok "Removed alias claude-$name from PowerShell profiles"
+            Unlink-SharedContext $d
         }
     }
     if (Test-Path $CcstatusDir) {
@@ -236,6 +305,7 @@ function claude-$nombre {
         Add-Content -Path $p -Value $block
     }
     Ok "Alias added successfully: claude-$nombre"
+    Link-SharedContext $cfgDir
 }
 
 function Set-AccountSlots([int]$count) {
@@ -556,6 +626,7 @@ if ($HasDefault -and $AllCfgNames.Count -eq 1) {
     Write-Host "1. Open a new terminal (Windows PowerShell or PowerShell 7 — aliases were added to both)."
     Write-Host "2. Open a fresh session with each corresponding alias."
     if ($HasDefault) { Write-Host "   (the default session keeps using plain 'claude' — no alias for it)" }
+    Write-Host "3. Edit shared instructions in ~\.claude\CLAUDE.md and ~\.claude\rules\ — verify with /memory inside each profile."
 }
 Write-Host ""
 Info "To uninstall later, run: .\ccstatusline-install.ps1 -Uninstall"

@@ -63,6 +63,35 @@ irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusli
 notepad ccstatusline-install.ps1; .\ccstatusline-install.ps1
 ```
 
+## Shared CLAUDE.md & rules
+
+With `CLAUDE_CONFIG_DIR` set, Claude Code no longer loads `~/.claude/CLAUDE.md` and
+`~/.claude/rules`. The installer points every `~/.claude-<name>` profile back to them,
+so `~/.claude` is the single source of user instructions. Credentials, `settings.json`,
+MCPs and history stay per profile.
+
+| | `CLAUDE.md` | `rules/` |
+|---|---|---|
+| macOS / Linux / WSL | symlink | symlink |
+| Windows | file containing `@~/.claude/CLAUDE.md` | junction (no admin needed) |
+
+An existing `CLAUDE.md` or `rules/` in a profile is renamed to `<name>.bak.<timestamp>`,
+never deleted — merge what you need into `~/.claude`. Already have profiles? Re-run the
+installer and choose "Repair". Check the result with `/memory` inside each profile.
+
+For extra instructions in one profile only:
+
+- **Windows**: add lines below the import in `~/.claude-<name>/CLAUDE.md`.
+- **macOS / Linux**: replace the symlink with a file that starts with the import. Remove
+  the symlink first, otherwise you'd be writing to the shared file:
+
+  ```bash
+  rm ~/.claude-work/CLAUDE.md
+  printf '%s\n' '@~/.claude/CLAUDE.md' '' 'Only for work.' > ~/.claude-work/CLAUDE.md
+  ```
+
+Keep the import as the first line: that's how the installer knows to leave the file alone.
+
 ## Uninstall
 
 Passing `--uninstall`/`-Uninstall` needs a local copy of the script (see above to
@@ -78,7 +107,8 @@ bash ccstatusline-install.sh --uninstall
 ```
 
 Removes the ccstatusline config, the `statusLine` entry from each account's
-`settings.json`, and the generated aliases. Account directories (`~/.claude-*`,
+`settings.json`, the generated aliases, and the shared `CLAUDE.md`/`rules` links (never
+`~/.claude` itself, backups, or a profile `CLAUDE.md` with extra lines). Account directories (`~/.claude-*`,
 which hold your login credentials) are left untouched.
 
 ## Notes
