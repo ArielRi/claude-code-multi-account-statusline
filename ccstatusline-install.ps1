@@ -9,16 +9,22 @@
 #
 # Usage:
 #   .\ccstatusline-install.ps1              interactive install/repair
+#   .\ccstatusline-install.ps1 -Accounts work,personal   add or repair these
+#   .\ccstatusline-install.ps1 -Remove work              take one out
 #   .\ccstatusline-install.ps1 -Uninstall   remove ccstatusline + aliases
+# -Yes answers yes to every confirmation; with -Accounts nothing is asked.
 param(
-    [switch]$Uninstall
+    [string[]]$Accounts,
+    [string[]]$Remove,
+    [switch]$Uninstall,
+    [switch]$Yes
 )
 
 # Everything runs in a child scope: under "iex" this is the person's own session,
 # where "exit" would close the window and preferences or functions would leak.
 $CcsRun = @{ ExitCode = 0 }
 & {
-    param([bool]$Uninstall, $Run)
+    param([string]$AccountsArg, [string]$RemoveArg, [bool]$Uninstall, [bool]$Yes, $Run)
 
     $ErrorActionPreference = 'Stop'
     $StopMessage = 'ccs-installer-stop'
@@ -39,6 +45,23 @@ $CcsRun = @{ ExitCode = 0 }
     function Info($msg)    { Write-Host "  $GlyphInfo $msg" -ForegroundColor DarkGray }
     function Test-Tool([string]$name) { return [bool](Get-Command $name -ErrorAction SilentlyContinue) }
     function Stop-Installer([int]$code) { $Run.ExitCode = $code; throw $StopMessage }
+
+    # Yes only on "y"/"yes", or with -Yes.
+    function Confirm-Step([string]$question) {
+        return $Yes -or ("$(Read-Host "  $question [y/N]")".Trim().ToLower() -in @('y', 'yes'))
+    }
+
+    # Names become a folder and a function. "accounts" would clash with the
+    # claude-accounts command; "default" stands for plain ~\.claude.
+    function Get-Names([string]$list) {
+        $names = @($list.ToLower() -split '[,\s]+' | Where-Object { $_ } | Select-Object -Unique)
+        if (-not $names.Count) { FailMsg 'No account name given.'; Stop-Installer 2 }
+        foreach ($n in $names) {
+            if ($n -notmatch '^[a-z0-9-]+$') { FailMsg "Invalid account name '$n' (use a-z, 0-9 and -)."; Stop-Installer 2 }
+            if ($n -eq 'accounts') { FailMsg "'accounts' is reserved for the claude-accounts command."; Stop-Installer 2 }
+        }
+        return $names
+    }
 
     # CCS_HOME redirects every path below; the tests use it.
     $HomeDir = if ($env:CCS_HOME) { $env:CCS_HOME } else { $HOME }
@@ -120,12 +143,12 @@ $CcsRun = @{ ExitCode = 0 }
 
     # ------------------------------------------------------------------ ccs.js
     # Does all the JSON work and is the widget itself. Taken from beside this
-    # script in a clone, else from the copy a previous install left (uninstall
-    # only, so it works offline), else from the repository.
+    # script in a clone, else from the copy a previous install left (when
+    # removing, so it works offline), else from the repository.
     function Get-Ccs([string]$dest) {
         $beside = if ($PSScriptRoot) { Join-Path $PSScriptRoot 'ccs.js' } else { $null }
         if ($beside -and (Test-Path -LiteralPath $beside)) { Copy-Item -LiteralPath $beside -Destination $dest }
-        elseif ($Uninstall -and (Test-Path -LiteralPath $InstalledCcs)) { Copy-Item -LiteralPath $InstalledCcs -Destination $dest }
+        elseif (($Uninstall -or $RemoveArg) -and (Test-Path -LiteralPath $InstalledCcs)) { Copy-Item -LiteralPath $InstalledCcs -Destination $dest }
         else {
             try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
             Invoke-WebRequest -Uri "$RawBase/ccs.js" -OutFile $dest -UseBasicParsing
@@ -163,16 +186,17 @@ $CcsRun = @{ ExitCode = 0 }
     function Add-AliasBlock([string]$name, [string]$cfgDir) {
         $quotedDir = "'" + ($cfgDir -replace "'", "''") + "'"
         $call = if ($ClaudeRealBin) { "& '" + ($ClaudeRealBin -replace "'", "''") + "' @args" } else { 'claude @args' }
-        $block = @(
-            "# ccstatusline-alias:$name start",
-            "function claude-$name {",
+        Add-FunctionBlock $name @(
             '    $prevConfigDir = $env:CLAUDE_CONFIG_DIR',
             "    `$env:CLAUDE_CONFIG_DIR = $quotedDir",
-            "    try { $call } finally { `$env:CLAUDE_CONFIG_DIR = `$prevConfigDir }",
-            '}',
-            "# ccstatusline-alias:$name end",
-            ''
-        ) -join "`r`n"
+            "    try { $call } finally { `$env:CLAUDE_CONFIG_DIR = `$prevConfigDir }"
+        )
+    }
+
+    # Writes function claude-<name>, between markers Remove-AliasBlock knows.
+    function Add-FunctionBlock([string]$name, [string[]]$body) {
+        $block = (@("# ccstatusline-alias:$name start", "function claude-$name {") + $body +
+            @('}', "# ccstatusline-alias:$name end", '')) -join "`r`n"
         foreach ($p in $ProfilePaths) {
             New-Item -ItemType Directory -Path (Split-Path $p -Parent) -Force | Out-Null
             $file = if (Test-Path -LiteralPath $p) { Read-TextFile $p } else { @{ Text = ''; Encoding = (New-Object System.Text.UTF8Encoding($false)) } }
@@ -268,34 +292,51 @@ $CcsRun = @{ ExitCode = 0 }
         }
     }
 
-    # --------------------------------------------------------------- uninstall
+    # ---------------------------------------------------------- remove/uninstall
+    # Everything this script set up for an account, never its folder.
+    function Remove-Account($a) {
+        $settingsFile = Join-Path $a.Dir 'settings.json'
+        if (Test-Path -LiteralPath $settingsFile) {
+            $r = Invoke-Ccs unwire $settingsFile
+            if ($r.Code -ne 0) { WarnMsg "Left untouched: $($r.Text)"; $Run.ExitCode = 1 }
+            elseif ($r.Text -eq 'removed') { Ok "Removed statusLine from $settingsFile" }
+            else { Info "Left $settingsFile alone - its statusLine isn't ccstatusline" }
+        }
+        if ($a.Name) {
+            Remove-AliasBlock $a.Name
+            Ok "Removed alias claude-$($a.Name) from PowerShell profiles"
+            Unlink-SharedContext $a.Dir
+        }
+    }
+
+    function Invoke-Remove([string[]]$names) {
+        Section 'Removing accounts'
+        $targets = @()
+        foreach ($n in $names) {   # all or nothing: check every name first
+            $match = @($Existing | Where-Object { $_.Name -eq $n -or ($n -eq 'default' -and -not $_.Name) })
+            if (-not $match.Count) { FailMsg "'$n' is not a configured account. Nothing was changed."; Stop-Installer 1 }
+            $targets += $match
+        }
+        if (-not (Confirm-Step "Remove the alias and statusline of: $($names -join ', '). Continue?")) { Info 'Cancelled.'; Stop-Installer 0 }
+        foreach ($a in $targets) { Remove-Account $a }
+        Write-Host ''
+        Info 'The account folders were kept, with their login and history.'
+        Info 'Open a new terminal to apply the alias removal.'
+        Stop-Installer $Run.ExitCode
+    }
+
     function Invoke-Uninstall {
         Section 'Uninstalling ccstatusline'
         if (-not $CcstatuslineInstalled -and $Existing.Count -eq 0) {
             Info 'Nothing to uninstall - no ccstatusline config or accounts found.'
             Stop-Installer 0
         }
-        $confirm = "$(Read-Host '  Remove ccstatusline config, statusLine settings and PowerShell aliases. Continue? [y/N]')"
-        if ($confirm.ToLower() -notin @('y', 'yes')) {
+        if (-not (Confirm-Step 'Remove ccstatusline config, statusLine settings and PowerShell aliases. Continue?')) {
             Info 'Uninstall cancelled.'
             Stop-Installer 0
         }
-
-        $code = 0
-        foreach ($a in $Existing) {
-            $settingsFile = Join-Path $a.Dir 'settings.json'
-            if (Test-Path -LiteralPath $settingsFile) {
-                $r = Invoke-Ccs unwire $settingsFile
-                if ($r.Code -ne 0) { WarnMsg "Left untouched: $($r.Text)"; $code = 1 }
-                elseif ($r.Text -eq 'removed') { Ok "Removed statusLine from $settingsFile" }
-                else { Info "Left $settingsFile alone - its statusLine isn't ccstatusline" }
-            }
-            if ($a.Name) {
-                Remove-AliasBlock $a.Name
-                Ok "Removed alias claude-$($a.Name) from PowerShell profiles"
-                Unlink-SharedContext $a.Dir
-            }
-        }
+        foreach ($a in $Existing) { Remove-Account $a }
+        Remove-AliasBlock 'accounts'
         if (Test-Path -LiteralPath $CcstatusDir) {
             Remove-Item -LiteralPath $CcstatusDir -Recurse -Force
             Ok "Removed $CcstatusDir"
@@ -305,7 +346,7 @@ $CcsRun = @{ ExitCode = 0 }
         Write-Host '== Uninstall complete ==' -ForegroundColor Green
         Write-Host 'Account directories (~\.claude-*) were kept - they may hold credentials unrelated to ccstatusline.'
         Write-Host 'Open a new terminal to apply the alias removal.'
-        Stop-Installer $code
+        Stop-Installer $Run.ExitCode
     }
 
     # ===================================================================== main
@@ -313,11 +354,18 @@ $CcsRun = @{ ExitCode = 0 }
     try {
         Write-Host '== ccstatusline - Windows installer for Claude Code =='
 
+        if (@($AccountsArg, $RemoveArg, $(if ($Uninstall) { 'x' }) | Where-Object { $_ }).Count -gt 1) {
+            FailMsg 'Use only one of -Accounts, -Remove and -Uninstall.'
+            Stop-Installer 2
+        }
+        $NewNames = @(if ($AccountsArg) { Get-Names $AccountsArg })
+        $RemoveNames = @(if ($RemoveArg) { Get-Names $RemoveArg })
+
         Section 'Checking required tools'
-        if (-not $Uninstall) {
+        if (-not $Uninstall -and -not $RemoveNames.Count) {
             Install-Node
         } elseif (-not (Test-NodeRecent)) {
-            # Uninstalling must never install anything.
+            # Removing things must never install anything.
             FailMsg "Node.js v$MinNodeMajor+ is needed to edit settings.json safely. Nothing was changed."
             Stop-Installer 1
         }
@@ -337,20 +385,26 @@ $CcsRun = @{ ExitCode = 0 }
         foreach ($d in @(Get-ChildItem -LiteralPath $HomeDir -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '.claude-*' })) {
             $name = $d.Name -replace '^\.claude-', ''
             $isWired = (Invoke-Ccs is-wired (Join-Path $d.FullName 'settings.json')).Code -eq 0
-            if ($name -match '^[A-Za-z0-9_-]+$' -and ($isWired -or (Test-Alias $name))) { $Existing += @{ Name = $name; Dir = $d.FullName } }
+            if ($name -match '^[A-Za-z0-9_-]+$' -and $name -ne 'accounts' -and ($isWired -or (Test-Alias $name))) { $Existing += @{ Name = $name; Dir = $d.FullName } }
             else { $Ignored += $d.FullName }
         }
         # Single-session setup: plain ~\.claude, tracked with an empty name.
         if ((Invoke-Ccs is-wired (Join-Path $DefaultCfgDir 'settings.json')).Code -eq 0) { $Existing += @{ Name = ''; Dir = $DefaultCfgDir } }
 
         if ($Uninstall) { Invoke-Uninstall }
+        if ($RemoveNames.Count) { Invoke-Remove $RemoveNames }
 
         $ClaudeRealBin = Resolve-ClaudeBin
         if ($ClaudeRealBin) { Ok "Resolved claude binary: $ClaudeRealBin" }
         else { WarnMsg "Could not resolve an absolute path for 'claude'. Aliases will call 'claude' directly, so any existing function in your profile still works." }
 
         $Mode = 'fresh'
-        if ($CcstatuslineInstalled) {
+        if ($NewNames.Count -or ($Yes -and $CcstatuslineInstalled)) {
+            $Mode = 'verify'
+        } elseif ($Yes) {
+            FailMsg 'Nothing is installed yet: say which accounts with -Accounts.'
+            Stop-Installer 2
+        } elseif ($CcstatuslineInstalled) {
             Section 'Existing installation detected'
             foreach ($a in $Existing) {
                 if ($a.Name) { Ok "Active account: '$($a.Name)'" } else { Ok "Active session: default (plain 'claude', no alias)" }
@@ -361,9 +415,13 @@ $CcsRun = @{ ExitCode = 0 }
             Write-Host '    1) Repair aliases and update statusline (Recommended)'
             Write-Host '    2) Reconfigure everything from scratch'
             Write-Host '    3) Uninstall ccstatusline and remove aliases'
+            Write-Host '    4) Add an account'
+            Write-Host '    5) Remove an account'
             switch ("$(Read-Host '  Choose an option [1]')") {
                 '2' { $Mode = 'reset' }
                 '3' { Invoke-Uninstall }
+                '4' { $NewNames = @(Get-Names "$(Read-Host '  Name of the new account (several: comma-separated)')"); $Mode = 'verify' }
+                '5' { Invoke-Remove @(Get-Names "$(Read-Host '  Account to remove')") }
                 default { $Mode = 'verify' }
             }
         }
@@ -372,6 +430,11 @@ $CcsRun = @{ ExitCode = 0 }
         $Accounts = @()
         if ($Mode -eq 'verify') {
             $Accounts = $Existing
+            foreach ($n in $NewNames) {
+                $name = if ($n -eq 'default') { '' } else { $n }
+                if (@($Accounts | Where-Object { $_.Name -eq $name }).Count) { continue }   # repaired below
+                $Accounts += @{ Name = $name; Dir = $(if ($name) { Join-Path $HomeDir ".claude-$name" } else { $DefaultCfgDir }) }
+            }
         } else {
             Section 'How many Claude Code accounts will you use?'
             $amount = "$(Read-Host '  Amount [2]')".Trim()
@@ -387,6 +450,7 @@ $CcsRun = @{ ExitCode = 0 }
                     if ([string]::IsNullOrWhiteSpace($name)) { $name = "$i" }
                     $name = $name.ToLower() -replace '[^a-z0-9-]', ''
                     if (-not $name) { WarnMsg 'Invalid name, skipping slot.'; continue }
+                    if ($name -eq 'accounts') { WarnMsg "'accounts' is reserved, skipping slot."; continue }
                     if (@($Accounts | Where-Object { $_.Name -eq $name }).Count) { WarnMsg "'$name' is already in the list, skipping slot."; continue }
                     $Accounts += @{ Name = $name; Dir = (Join-Path $HomeDir ".claude-$name") }
                 }
@@ -401,6 +465,14 @@ $CcsRun = @{ ExitCode = 0 }
             Add-AliasBlock $a.Name $a.Dir
             Ok "Alias ${verb}: claude-$($a.Name)"
             Link-SharedContext $a.Dir
+        }
+
+        if ($Mode -eq 'reset') {
+            foreach ($a in $Existing) {
+                if (@($Accounts | Where-Object { $_.Name -eq $a.Name }).Count) { continue }
+                $label = if ($a.Name) { $a.Name } else { 'default' }
+                Info "'$label' is still set up. To take it out, run this again and choose option 5."
+            }
         }
 
         # ccstatusline runtime & settings
@@ -432,10 +504,16 @@ $CcsRun = @{ ExitCode = 0 }
             $Run.ExitCode = 1
         }
 
+        $named = @($Accounts | Where-Object { $_.Name })
+        if ($named.Count) {
+            Remove-AliasBlock 'accounts'
+            Add-FunctionBlock 'accounts' @("    node '$($InstalledCcs -replace "'", "''")' accounts @args")
+            Ok 'Command claude-accounts: usage of every account'
+        }
+
         Write-Host ''
         if ($Run.ExitCode -eq 0) { Write-Host '== Setup ready ==' -ForegroundColor Green }
         else { Write-Host '== Setup finished with problems (see above) ==' -ForegroundColor Yellow }
-        $named = @($Accounts | Where-Object { $_.Name })
         if ($named.Count -eq 0) {
             Write-Host "1. Open a fresh 'claude' session - no alias needed, it uses ~\.claude as always."
         } else {
@@ -443,6 +521,7 @@ $CcsRun = @{ ExitCode = 0 }
             Write-Host '2. Open a fresh session with each corresponding alias.'
             if ($named.Count -lt @($Accounts).Count) { Write-Host "   (the default session keeps using plain 'claude' - no alias for it)" }
             Write-Host '3. Edit shared instructions in ~\.claude\CLAUDE.md and ~\.claude\rules\ - verify with /memory inside each profile.'
+            Write-Host "4. Run claude-accounts to see every account's usage and which one has most room."
         }
         Write-Host ''
         Info 'To uninstall later: run this installer again and choose option 3.'
@@ -454,7 +533,7 @@ $CcsRun = @{ ExitCode = 0 }
     } finally {
         if (Test-Path -LiteralPath $TmpDir) { Remove-Item -LiteralPath $TmpDir -Recurse -Force }
     }
-} ([bool]$Uninstall) $CcsRun
+} ($Accounts -join ',') ($Remove -join ',') ([bool]$Uninstall) ([bool]$Yes) $CcsRun
 
 # Only a script file may exit; under "iex" that would close the window.
 if ($PSCommandPath) { exit $CcsRun.ExitCode }

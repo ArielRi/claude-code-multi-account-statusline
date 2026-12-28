@@ -5,7 +5,10 @@
 #
 # Usage:
 #   ./ccstatusline-install.sh              interactive install/repair
+#   ./ccstatusline-install.sh --accounts work,personal   add or repair these
+#   ./ccstatusline-install.sh --remove work              take one out
 #   ./ccstatusline-install.sh --uninstall  remove ccstatusline + aliases
+# --yes answers yes to every confirmation; with --accounts nothing is asked.
 set -o pipefail
 
 # Pinned on purpose: "@latest" would run every new release, unreviewed, on
@@ -14,12 +17,32 @@ CCSTATUSLINE_VERSION="2.2.34"
 RAW_BASE="${CCS_RAW_BASE:-https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main}"
 MIN_NODE_MAJOR=18
 
-UNINSTALL=false
-case "${1:-}" in
-    "") ;;
-    --uninstall|-u) UNINSTALL=true ;;
-    *) echo "Unknown option: $1 (only --uninstall is supported)" >&2; exit 2 ;;
-esac
+usage_error() { echo "$1" >&2; echo "Options: --accounts a,b | --remove a,b | --uninstall | --yes" >&2; exit 2; }
+
+# Names become a folder and a shell function. "accounts" would clash with the
+# claude-accounts command; "default" stands for plain ~/.claude.
+check_names() {
+    local name
+    [ -n "$1" ] || usage_error "No account name given."
+    for name in ${1//,/ }; do
+        [[ "$name" =~ ^[a-z0-9-]+$ ]] || usage_error "Invalid account name '$name' (use a-z, 0-9 and -)."
+        [ "$name" != accounts ] || usage_error "'accounts' is reserved for the claude-accounts command."
+    done
+}
+
+UNINSTALL=false; YES=false; ACCOUNTS=""; REMOVE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --uninstall|-u) UNINSTALL=true ;;
+        --yes|-y) YES=true ;;
+        --accounts) check_names "${2:-}"; ACCOUNTS="$2"; shift ;;
+        --remove) check_names "${2:-}"; REMOVE="$2"; shift ;;
+        *) usage_error "Unknown option: $1" ;;
+    esac
+    shift
+done
+if [ "$UNINSTALL" = true ] && [ -n "$ACCOUNTS$REMOVE" ]; then usage_error "--uninstall can't be combined with --accounts or --remove."; fi
+if [ -n "$ACCOUNTS" ] && [ -n "$REMOVE" ]; then usage_error "Use --accounts and --remove in separate runs."; fi
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
     C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
@@ -50,6 +73,15 @@ XDG_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
 CCSTATUS_DIR="$XDG_BASE/ccstatusline"
 SHELL_NAME="$(basename "${SHELL:-bash}")"
 [ "$SHELL_NAME" = "zsh" ] && SHELL_RC="$HOME/.zshrc" || SHELL_RC="$HOME/.bashrc"
+
+# confirm <question>: yes only on "y"/"yes", or with --yes
+confirm() {
+    local answer
+    [ "$YES" = true ] && return 0
+    read -rp "  $1 [y/N]: " answer
+    answer="$(tolower "$answer")"
+    [ "$answer" = y ] || [ "$answer" = yes ]
+}
 
 check_tool() { command -v "$1" >/dev/null 2>&1 || { fail "Missing '$1'. $2"; return 1; }; }
 
@@ -206,8 +238,8 @@ ensure_nerd_font_macos() {
 }
 
 section "Checking required tools"
-# Uninstalling must never install anything.
-if [ "$UNINSTALL" = true ]; then
+# Removing things must never install anything.
+if [ "$UNINSTALL" = true ] || [ -n "$REMOVE" ]; then
     node_is_recent || { fail "Node.js v$MIN_NODE_MAJOR+ is needed to edit settings.json safely. Nothing was changed."; exit 1; }
 else
     check_tool curl "Check your system's installation." || exit 1
@@ -216,7 +248,7 @@ fi
 
 # ccs.js does all the JSON work and is the widget itself. Taken from beside this
 # script when run from a clone, else from the copy a previous install left
-# (uninstall only, so it works offline), else from the repository.
+# (when removing, so it works offline), else from the repository.
 CCS_TMP="$(mktemp -d)" || exit 1
 trap 'rm -rf "$CCS_TMP"' EXIT
 CCS="$CCS_TMP/ccs.js"
@@ -224,7 +256,7 @@ fetch_ccs() {
     local here
     here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd)"
     if [ -n "$here" ] && [ -f "$here/ccs.js" ]; then cp "$here/ccs.js" "$CCS"
-    elif [ "$UNINSTALL" = true ] && [ -f "$CCSTATUS_DIR/ccs.js" ]; then cp "$CCSTATUS_DIR/ccs.js" "$CCS"
+    elif { [ "$UNINSTALL" = true ] || [ -n "$REMOVE" ]; } && [ -f "$CCSTATUS_DIR/ccs.js" ]; then cp "$CCSTATUS_DIR/ccs.js" "$CCS"
     else curl -fsSL "$RAW_BASE/ccs.js" -o "$CCS" && node --check "$CCS"; fi
 }
 fetch_ccs || { fail "Could not get ccs.js from $RAW_BASE. Nothing was changed."; exit 1; }
@@ -293,6 +325,19 @@ has_custom_alias() {
     grep -qE "^[[:space:]]*((function[[:space:]]+)?claude-$1[[:space:]]*\(\)|function[[:space:]]+claude-$1([[:space:]{]|\$)|alias[[:space:]]+claude-$1=)" "$SHELL_RC"
 }
 
+# claude-accounts: usage of every account, from any terminal.
+remove_accounts_command() {
+    [ -f "$SHELL_RC" ] || return 0
+    local line='^claude-accounts() { node "[^"]*" accounts "$@"; }$'
+    if [ "$PLATFORM" = "macos" ]; then sed -i '' -e "/$line/d" "$SHELL_RC"; else sed -i -e "/$line/d" "$SHELL_RC"; fi
+}
+add_accounts_command() {
+    remove_accounts_command
+    if has_custom_alias accounts; then warn "Kept your own claude-accounts in $SHELL_RC"; return 0; fi
+    echo "claude-accounts() { node \"$CCSTATUS_DIR/ccs.js\" accounts \"\$@\"; }" >>"$SHELL_RC"
+    ok "Command claude-accounts: usage of every account"
+}
+
 has_ccs_statusline() { [ -f "$1/settings.json" ] && node "$CCS" is-wired "$1/settings.json" 2>/dev/null; }
 
 # A ~/.claude-* folder is an account only if it already uses this statusline or
@@ -302,7 +347,7 @@ EXIST_NAMES=(); EXIST_DIRS=(); IGNORED_DIRS=()
 for d in "$HOME"/.claude-*; do
     [ -d "$d" ] || continue
     name="${d##*/.claude-}"
-    if [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] && { has_ccs_statusline "$d" || has_custom_alias "$name"; }; then
+    if [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] && [ "$name" != accounts ] && { has_ccs_statusline "$d" || has_custom_alias "$name"; }; then
         EXIST_NAMES+=("$name"); EXIST_DIRS+=("$d")
     else
         IGNORED_DIRS+=("$d")
@@ -362,35 +407,57 @@ unlink_shared_context() {
     done
 }
 
+# remove_account <name> <dir>: everything this script set up, never the folder.
+remove_account() {
+    local name="$1" d="$2" result
+    if [ -f "$d/settings.json" ]; then
+        if result="$(node "$CCS" unwire "$d/settings.json" 2>&1)"; then
+            if [ "$result" = removed ]; then ok "Removed statusLine from $d/settings.json"
+            else info "Left $d/settings.json alone — its statusLine isn't ccstatusline"; fi
+        else warn "Left untouched: $result"; PROBLEMS=1; fi
+    fi
+    [ -n "$name" ] || return 0
+    if [ -f "$SHELL_RC" ]; then
+        remove_generated_alias "$name"
+        if has_custom_alias "$name"; then warn "Kept your own claude-$name in $SHELL_RC (not created by this script)"
+        else ok "Removed alias claude-$name from $SHELL_RC"; fi
+    fi
+    unlink_shared_context "$d"
+}
+
+remove_accounts() {
+    local wanted i found index=()
+    section "Removing accounts"
+    for wanted in ${REMOVE//,/ }; do   # all or nothing: check every name first
+        found=false
+        for i in "${!EXIST_NAMES[@]}"; do
+            if [ "${EXIST_NAMES[$i]:-default}" = "$wanted" ]; then index+=("$i"); found=true; fi
+        done
+        if [ "$found" = false ]; then fail "'$wanted' is not a configured account. Nothing was changed."; exit 1; fi
+    done
+    confirm "Remove the alias and statusline of: ${REMOVE//,/, }. Continue?" || { info "Cancelled."; exit 0; }
+    for i in "${index[@]}"; do remove_account "${EXIST_NAMES[$i]}" "${EXIST_DIRS[$i]}"; done
+    echo; info "The account folders were kept, with their login and history."
+    info "Open a new terminal to apply the alias removal."
+    exit "$PROBLEMS"
+}
+
 uninstall_ccstatusline() {
-    local i d name result
+    local i
     section "Uninstalling ccstatusline"
     if [ "$CCSTATUSLINE_INSTALLED" != true ] && [ "${#EXIST_NAMES[@]}" -eq 0 ]; then
         info "Nothing to uninstall — no ccstatusline config or accounts found."; exit 0
     fi
-    read -rp "  Remove ccstatusline config, statusLine settings and shell aliases. Continue? [y/N]: " CONFIRM
-    [ "$(tolower "${CONFIRM:-n}")" = "y" ] || [ "$(tolower "${CONFIRM:-n}")" = "yes" ] || { info "Uninstall cancelled."; exit 0; }
+    confirm "Remove ccstatusline config, statusLine settings and shell aliases. Continue?" || { info "Uninstall cancelled."; exit 0; }
 
-    for i in "${!EXIST_NAMES[@]}"; do
-        d="${EXIST_DIRS[$i]}"; name="${EXIST_NAMES[$i]}"
-        if [ -f "$d/settings.json" ]; then
-            if result="$(node "$CCS" unwire "$d/settings.json" 2>&1)"; then
-                if [ "$result" = removed ]; then ok "Removed statusLine from $d/settings.json"
-                else info "Left $d/settings.json alone — its statusLine isn't ccstatusline"; fi
-            else warn "Left untouched: $result"; PROBLEMS=1; fi
-        fi
-        if [ -n "$name" ] && [ -f "$SHELL_RC" ]; then
-            remove_generated_alias "$name"
-            if has_custom_alias "$name"; then warn "Kept your own claude-$name in $SHELL_RC (not created by this script)"
-            else ok "Removed alias claude-$name from $SHELL_RC"; fi
-        fi
-        [ -n "$name" ] && unlink_shared_context "$d"
-    done
+    for i in "${!EXIST_NAMES[@]}"; do remove_account "${EXIST_NAMES[$i]}" "${EXIST_DIRS[$i]}"; done
+    remove_accounts_command
     [ -d "$CCSTATUS_DIR" ] && { rm -rf "$CCSTATUS_DIR"; ok "Removed $CCSTATUS_DIR"; }
 
-    if [ -d "$NODE_STANDALONE_DIR" ]; then
-        read -rp "  Also remove the Node.js this installer added ($NODE_STANDALONE_DIR)? Other tools may be using it. [y/N]: " CONFIRM
-        if [ "$(tolower "${CONFIRM:-n}")" = "y" ]; then
+    if [ -d "$NODE_STANDALONE_DIR" ] && [ "$YES" = true ]; then
+        info "Kept the Node.js in $NODE_STANDALONE_DIR — other tools may be using it."
+    elif [ -d "$NODE_STANDALONE_DIR" ]; then
+        if confirm "Also remove the Node.js this installer added ($NODE_STANDALONE_DIR)? Other tools may be using it."; then
             rm -rf "$NODE_STANDALONE_DIR"
             [ -f "$SHELL_RC" ] && remove_node_path_entry
             ok "Removed $NODE_STANDALONE_DIR"
@@ -403,9 +470,23 @@ uninstall_ccstatusline() {
     exit "$PROBLEMS"
 }
 [ "$UNINSTALL" = true ] && uninstall_ccstatusline
+[ -n "$REMOVE" ] && remove_accounts
+
+# ask_names <question>: sets NAMES to a checked, comma-separated list
+ask_names() {
+    read -rp "  $1: " NAMES
+    NAMES="$(tolower "$NAMES" | tr -s ' ,' ',')"; NAMES="${NAMES#,}"; NAMES="${NAMES%,}"
+    check_names "$NAMES"
+}
 
 MODE="fresh"
-if [ "$CCSTATUSLINE_INSTALLED" = true ]; then
+if [ -n "$ACCOUNTS" ]; then
+    MODE="verify"
+elif [ "$YES" = true ] && [ "$CCSTATUSLINE_INSTALLED" = true ]; then
+    MODE="verify"
+elif [ "$YES" = true ]; then
+    usage_error "Nothing is installed yet: say which accounts with --accounts."
+elif [ "$CCSTATUSLINE_INSTALLED" = true ]; then
     section "Existing installation detected"
     for name in "${EXIST_NAMES[@]}"; do
         if [ -z "$name" ]; then ok "Active session: default (plain 'claude', no alias)"; else ok "Active account: '$name'"; fi
@@ -416,10 +497,14 @@ if [ "$CCSTATUSLINE_INSTALLED" = true ]; then
     echo "    1) Repair aliases and update statusline (Recommended)"
     echo "    2) Reconfigure everything from scratch"
     echo "    3) Uninstall ccstatusline and remove aliases"
+    echo "    4) Add an account"
+    echo "    5) Remove an account"
     read -rp "  Choose an option [1]: " MENU_CHOICE
     case "${MENU_CHOICE:-1}" in
         2) MODE="reset" ;;
         3) uninstall_ccstatusline ;;
+        4) ask_names "Name of the new account (several: comma-separated)"; ACCOUNTS="$NAMES"; MODE="verify" ;;
+        5) ask_names "Account to remove"; REMOVE="$NAMES"; remove_accounts ;;
         *) MODE="verify" ;;
     esac
 fi
@@ -463,6 +548,7 @@ configure_account_slots() {
         read -rp "  Short account name [$i]: " NOMBRE
         NOMBRE="$(tolower "${NOMBRE:-$i}" | tr -cd 'a-z0-9-')"
         [ -z "$NOMBRE" ] && { warn "Invalid name, skipping slot."; continue; }
+        [ "$NOMBRE" = accounts ] && { warn "'accounts' is reserved, skipping slot."; continue; }
         CFGDIR="$HOME/.claude-$NOMBRE"
         mkdir -p "$CFGDIR"
         add_unique_cfgdir "$CFGDIR" "$NOMBRE"
@@ -486,6 +572,19 @@ else
         name="${EXIST_NAMES[$i]}"; dir="${EXIST_DIRS[$i]}"
         add_unique_cfgdir "$dir" "$name"
         [ -n "$name" ] && ensure_account_extras "$name" "$dir"
+    done
+    for name in ${ACCOUNTS//,/ }; do
+        [ "$name" = default ] && { add_unique_cfgdir "$DEFAULT_CFGDIR" ""; continue; }
+        dir="$HOME/.claude-$name"; before="${#ALL_CFG_DIRS[@]}"
+        add_unique_cfgdir "$dir" "$name"
+        [ "${#ALL_CFG_DIRS[@]}" -gt "$before" ] || continue   # already set up, repaired above
+        mkdir -p "$dir"
+        ensure_account_extras "$name" "$dir"
+    done
+fi
+if [ "$MODE" = "reset" ]; then
+    for name in "${EXIST_NAMES[@]}"; do
+        [[ " ${ALL_CFG_NAMES[*]} " == *" $name "* ]] || info "'${name:-default}' is still set up. To take it out, run this again and choose option 5."
     done
 fi
 
@@ -512,6 +611,8 @@ for d in "${ALL_CFG_DIRS[@]}"; do
     else warn "Left untouched: $result"; warn "Fix that file and run this installer again."; PROBLEMS=1; fi
 done
 
+for n in "${ALL_CFG_NAMES[@]}"; do [ -n "$n" ] && { add_accounts_command; break; }; done
+
 echo
 if [ "$PROBLEMS" -eq 0 ]; then echo "${C_BOLD}${C_GREEN}== Setup ready ==${C_RESET}"
 else echo "${C_BOLD}${C_YELLOW}== Setup finished with problems (see above) ==${C_RESET}"; fi
@@ -524,6 +625,7 @@ else
     echo "2. Open a fresh session with each corresponding alias."
     [ "$HAS_DEFAULT" = true ] && echo "   (the default session keeps using plain 'claude' — no alias for it)"
     echo "3. Edit shared instructions in ~/.claude/CLAUDE.md and ~/.claude/rules/ — verify with /memory inside each profile."
+    echo "4. Run claude-accounts to see every account's usage and which one has most room."
 fi
 if [ "$NERD_FONT_INSTALLED_NOW" = true ]; then
     echo

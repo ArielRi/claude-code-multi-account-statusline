@@ -25,6 +25,7 @@ const USAGE = {
 function world(on: On, usage: object, stored = {}, surfaces: string[] = []) {
   mock.clock(on, { now: NOW })
   mock.store(on, stored)
+  mock.env(on, { CLAUDE_CONFIG_DIR: '/home/me/.claude-work' })
   on('command.register', () => ({ value: { command: 'usage-band' } }))
   on('session.usage', () => ({ value: usage }) as never)
   on('session.surfaces', () => ({ value: surfaces }) as never)
@@ -42,7 +43,7 @@ test('draws context, limits with pace, session time and cost', async ($, on) => 
   await $.session.start(START)
   for (const surface of ['desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    for (const text of [/^63%$/, /^30%$/, /^resets in 2h30m$/, /^80%$/, /resets in 3d12h · over pace/, /Session 1h30m · ~\$1\.23 at API prices/]) {
+    for (const text of [/^work$/, /^63%$/, /^30%$/, /^resets in 2h30m$/, /^80%$/, /resets in 3d12h · over pace/, /Session 1h30m · ~\$1\.23 at API prices/]) {
       expect(await ui.find({ type: 'Text', text })).toBeDefined()
     }
     await ui.unmount()
@@ -70,7 +71,7 @@ test('a new session shows the last known limits, minus those that reset', async 
   await ui.unmount()
 })
 
-const LINE = '🟢 Context 63% · 🟢 5h 30% (resets in 2h30m) · 🔴 7d 80% (resets in 3d12h)'
+const LINE = 'work · 🟢 Context 63% · 🟢 5h 30% (resets in 2h30m) · 🔴 7d 80% (resets in 3d12h)'
 
 test('/usage-band prints the figures; hide and show turn the band off and on', async ($, on) => {
   world(on, USAGE)

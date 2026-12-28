@@ -4,6 +4,8 @@ export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type Snapshot = {
   now: number
   startedAt: number
+  /** "work" for a config dir named .claude-work; empty for the default one. */
+  account: string
   contextPercent: number | null
   limits: Limit[]
   usd: number | null

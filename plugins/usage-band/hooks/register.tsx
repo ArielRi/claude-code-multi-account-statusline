@@ -45,14 +45,17 @@ function usageText(data: Snapshot): string {
     parts.unshift(`${ICONS[levelOf(data.contextPercent)]} Context ${data.contextPercent}%`)
   }
 
+  if (parts.length > 0 && data.account !== '') parts.unshift(data.account)
+
   return parts.join(' · ')
 }
 
 async function refresh($: EngineInterface): Promise<Snapshot> {
   // "summary" is estimated locally: it sends no request.
-  const [usage, now] = await Promise.all([
+  const [usage, now, configDir] = await Promise.all([
     $.session.usage({ breakdown: 'summary' }),
     $.clock.now(),
+    $.env.get('CLAUDE_CONFIG_DIR'),
   ])
   // Measured as the app's own meter does, against the window that triggers
   // compaction. It can be far smaller than the model's (400k of 1M).
@@ -72,6 +75,7 @@ async function refresh($: EngineInterface): Promise<Snapshot> {
   const next: Snapshot = {
     now,
     startedAt: usage.startedAt,
+    account: /[\\/]\.claude-([A-Za-z0-9_-]+)[\\/]?$/.exec(configDir ?? '')?.[1] ?? '',
     contextPercent,
     limits,
     usd: usage.cost?.usd ?? null,
@@ -158,6 +162,7 @@ export const register: Register = on => {
 
     return (
       <Box columnGap="lg" rowGap="xs" flexWrap="wrap" alignItems="center">
+        {data.account !== '' && <Text bold>{data.account}</Text>}
         {data.contextPercent !== null &&
           meter('Context', data.contextPercent, levelOf(data.contextPercent), '')}
         {limits}

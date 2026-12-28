@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const test = require('node:test');
 const { CCS, tempHome, put, readJson, run } = require('./helpers');
-const { formatTime, paceIcon, renderStdin, renderApi } = require('../ccs.js');
+const { formatTime, paceIcon, renderStdin, renderApi, headroom } = require('../ccs.js');
 
 const HOUR = 3600e3;
 const NOW = Date.UTC(2026, 11, 15, 12);
@@ -77,15 +77,15 @@ function widgetSetup(t) {
 test('widget: figures on stdin need no API call', t => {
   const w = widgetSetup(t);
   const input = JSON.stringify({ rate_limits: { seven_day: { used_percentage: 3 } } });
-  assert.equal(w.widget({}, input), '🟢 7d:3%');
+  assert.equal(w.widget({}, input), 'work · 🟢 7d:3%');
   assert.equal(w.calls().length, 0);
 });
 
 test('widget: API answer is cached', t => {
   const w = widgetSetup(t);
   const reply = { body: { five_hour: { utilization: 40 } } };
-  assert.equal(w.widget(reply), '🟢 5h:40%');
-  assert.equal(w.widget(reply), '🟢 5h:40%');
+  assert.equal(w.widget(reply), 'work · 🟢 5h:40%');
+  assert.equal(w.widget(reply), 'work · 🟢 5h:40%');
   assert.equal(w.calls().length, 1);
   assert.equal(w.calls()[0].headers.Authorization, 'Bearer fake-token');
 });
@@ -101,16 +101,63 @@ for (const [name, reply] of [
     const file = path.join(w.cache, fs.readdirSync(w.cache)[0]);
     const old = readJson(file);
     put(file, { ...old, fetchedAt: old.fetchedAt - 6 * 60e3 });
-    for (let i = 0; i < 3; i++) assert.equal(w.widget(reply), '🟢 5h:40%');
+    for (let i = 0; i < 3; i++) assert.equal(w.widget(reply), 'work · 🟢 5h:40%');
     assert.equal(w.calls().length, 2, 'one good call, one failed, then silence');
   });
 }
 
 test('widget: retry-after is honoured', t => {
   const w = widgetSetup(t);
-  assert.equal(w.widget({ status: 429, retryAfter: 3600 }), '');
+  assert.equal(w.widget({ status: 429, retryAfter: 3600 }), 'work');
   const { retryAt } = readJson(path.join(w.cache, fs.readdirSync(w.cache)[0]));
   assert.ok(retryAt - Date.now() > 59 * 60e3);
+});
+
+// ------------------------------------------------------------------ accounts
+
+test('headroom is the tightest limit, and a window that reset is free again', () => {
+  const at = ms => new Date(NOW + ms).toISOString();
+  const seven_day = { utilization: 30, resets_at: at(HOUR) };
+  assert.equal(headroom({ five_hour: { utilization: 80, resets_at: at(HOUR) }, seven_day }, NOW), 20);
+  assert.equal(headroom({ five_hour: { utilization: 80, resets_at: at(-HOUR) }, seven_day }, NOW), 70);
+  const spend = { enabled: true, used: { amount_minor: 2500 }, limit: { amount_minor: 10000 } };
+  assert.equal(headroom({ spend }, NOW), 75);
+  assert.equal(headroom({}, NOW), null);
+});
+
+test('accounts: lists every login and points at the one with most room', { skip: process.platform === 'darwin' && 'needs a real Keychain' }, t => {
+  const home = tempHome(t);
+  const login = (name, accessToken, expiresAt) =>
+    put(path.join(home, name, '.credentials.json'), { claudeAiOauth: { accessToken, expiresAt } });
+  login('.claude-work', 'token-work', Date.now() + HOUR);
+  login('.claude-personal', 'token-personal', Date.now() + HOUR);
+  login('.claude-idle', 'token-idle', Date.now() - HOUR);
+  fs.mkdirSync(path.join(home, '.claude-backup'));
+  const log = put(path.join(home, 'calls.log'), '');
+  const env = {
+    HOME: home,
+    USERPROFILE: home,
+    CCS_CACHE_DIR: path.join(home, 'cache'),
+    CCS_TEST_LOG: log,
+    CCS_TEST_REPLY: JSON.stringify({
+      byToken: {
+        'token-work': { five_hour: { utilization: 85 } },
+        'token-personal': { five_hour: { utilization: 10 } },
+      },
+    }),
+  };
+  const accounts = (...args) =>
+    run(process.execPath, ['--require', path.join(__dirname, 'mock-fetch.js'), CCS, 'accounts', ...args], { env });
+
+  const { out, err } = accounts();
+  assert.equal(err, '');
+  assert.match(out, /^→ personal {2}🟢 5h:10%$/m);
+  assert.match(out, /^ {2}work {6}🟢 5h:85%$/m);
+  assert.match(out, /idle .*open claude-idle once/);
+  assert.match(out, /Most room: claude-personal \(90% left/);
+  assert.doesNotMatch(out, /backup/);
+  assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /token-idle/, 'an expired login is not sent');
+  assert.equal(JSON.parse(accounts('--json').out).best, 'claude-personal');
 });
 
 // ------------------------------------------------------------ settings files

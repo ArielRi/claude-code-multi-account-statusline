@@ -28,6 +28,7 @@ Using the **desktop app** instead of the terminal? See [Claude desktop app](#cla
     left until each resets.
   - **Enterprise-style accounts** (no rate-limit windows, dollar spend cap instead):
     `$used/$limit (%)`, with time left until the monthly reset.
+- With several accounts, the widget starts with the account's name.
 - The dot compares your usage with an even pace through the window: 🟢 below it,
   🟡 close to it, 🔴 above it (or past 90%).
 - Re-running the installer offers repair (idempotent, no duplicate aliases, keeps your
@@ -71,6 +72,37 @@ less ccstatusline-install.sh && bash ccstatusline-install.sh
 irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/ccstatusline-install.ps1 -OutFile ccstatusline-install.ps1
 notepad ccstatusline-install.ps1; .\ccstatusline-install.ps1
 ```
+
+## Which account should I use?
+
+```
+$ claude-accounts
+→ personal  🟢 5h:12%(⌛3h10m) | 🟢 7d:30%(⌛4d2h)
+  work      🔴 5h:91%(⌛1h5m) | 🟡 7d:62%(⌛2d8h)
+
+Most room: claude-personal (70% left in its tightest limit)
+```
+
+It asks Anthropic's usage API with each account's own login, at most every 5 minutes per
+account. Logins are renewed only by Claude Code, so an account you haven't opened for a
+while shows its last figures, or asks you to open it once. `--json` is for scripts.
+
+## Adding and removing accounts
+
+Run the installer again and pick "Add an account" or "Remove an account", or do it without
+any questions:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/ccstatusline-install.sh) --accounts work,personal
+bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/ccstatusline-install.sh) --remove work --yes
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/ccstatusline-install.ps1))) -Accounts work,personal
+```
+
+`--accounts` keeps the accounts you already have. `--remove` takes away the alias and the
+statusline, never the account's folder, login or history. `default` means plain `~/.claude`.
 
 ## Claude desktop app
 

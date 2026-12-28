@@ -20,10 +20,12 @@ function setup(t) {
     rc,
     at: (...p) => path.join(home, ...p),
     rcText: () => fs.readFileSync(rc, 'utf8'),
-    install(answers, { uninstall } = {}) {
+    // flags: { Accounts: 'a,b', Yes: true } becomes --accounts a,b --yes or -Accounts a,b -Yes
+    install(answers, flags = {}) {
+      const extra = Object.entries(flags).flatMap(([k, v]) => [isBash ? `--${k.toLowerCase()}` : `-${k}`, ...(v === true ? [] : [v])]);
       const args = isBash
-        ? [path.join(ROOT, 'ccstatusline-install.sh'), ...(uninstall ? ['--uninstall'] : [])]
-        : ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'ccstatusline-install.ps1'), ...(uninstall ? ['-Uninstall'] : [])];
+        ? [path.join(ROOT, 'ccstatusline-install.sh'), ...extra]
+        : ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(ROOT, 'ccstatusline-install.ps1'), ...extra];
       return run(SHELL, args, { input: answers.map(a => `${a}\n`).join(''), env });
     },
   };
@@ -58,13 +60,66 @@ test('install, repair and uninstall two accounts', t => {
   assert.equal(r.code, 0, r.out + r.err);
   assert.equal(count(h.rcText(), ALIAS), 1, 'repair does not duplicate aliases');
 
-  r = h.install(['y'], { uninstall: true });
+  r = h.install(['y'], { Uninstall: true });
   assert.equal(r.code, 0, r.out + r.err);
   assert.equal(count(h.rcText(), ALIAS), 0);
+  assert.doesNotMatch(h.rcText(), /claude-accounts/);
   assert.match(h.rcText(), /my own line: años/);
   assert.equal(readJson(h.at('.claude-work', 'settings.json')).statusLine, undefined);
   assert.ok(!fs.existsSync(h.at('.config', 'ccstatusline')));
   assert.ok(!fs.existsSync(h.at('.claude-work', 'CLAUDE.md')));
+});
+
+const wired = (h, name) => /ccstatusline/.test(JSON.stringify(readJson(h.at(`.claude-${name}`, 'settings.json')).statusLine ?? ''));
+
+test('accounts can be added and removed without questions', t => {
+  const h = setup(t);
+  let r = h.install([], { Accounts: 'work,personal' });
+  assert.equal(r.code, 0, r.out + r.err);
+  r = h.install([], { Accounts: 'extra,work' });
+  assert.equal(r.code, 0, r.out + r.err);
+  assertRcParses(h);
+  assert.equal(count(h.rcText(), ALIAS), 1);
+  assert.equal(count(h.rcText(), isBash ? /^claude-accounts\(\)/gm : /^function claude-accounts /gm), 1);
+  for (const name of ['work', 'personal', 'extra']) assert.ok(wired(h, name), name);
+
+  r = h.install([], { Remove: 'work,nope', Yes: true });
+  assert.equal(r.code, 1);
+  assert.ok(wired(h, 'work'), 'an unknown name changes nothing');
+
+  r = h.install([], { Remove: 'work', Yes: true });
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.equal(count(h.rcText(), ALIAS), 0);
+  assert.ok(!wired(h, 'work') && wired(h, 'personal') && wired(h, 'extra'));
+});
+
+test('the menu adds and removes an account', t => {
+  const h = setup(t);
+  assert.equal(h.install([], { Accounts: 'personal' }).code, 0);
+  let r = h.install(['4', 'work']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.ok(wired(h, 'work') && wired(h, 'personal'));
+  r = h.install(['5', 'work', 'y']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.ok(!wired(h, 'work') && wired(h, 'personal'));
+});
+
+test('bad names and option mixes stop before any change', t => {
+  const h = setup(t);
+  for (const flags of [{ Accounts: 'a b/c' }, { Accounts: 'accounts' }, { Accounts: 'a', Remove: 'b' }, { Yes: true }]) {
+    assert.equal(h.install([], flags).code, 2, JSON.stringify(flags));
+  }
+  assert.ok(!fs.existsSync(h.at('.config', 'ccstatusline')));
+});
+
+test('claude-accounts runs from a shell', t => {
+  const h = setup(t);
+  assert.equal(h.install([], { Accounts: 'work' }).code, 0);
+  const env = { HOME: h.home, USERPROFILE: h.home };
+  const r = isBash
+    ? run('bash', ['-c', '. "$HOME/.bashrc" && claude-accounts --json'], { env })
+    : run(SHELL, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `. '${h.rc}'; claude-accounts --json`], { env });
+  assert.ok(Array.isArray(JSON.parse(r.out).accounts), r.out + r.err);
 });
 
 test('single session uses ~/.claude and adds no alias', t => {
