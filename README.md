@@ -86,8 +86,14 @@ In the app: **+** next to the prompt > **Plugins** > **Add marketplace** >
 claude plugin install usage-band --marketplace ArielRi/claude-code-multi-account-statusline
 ```
 
-It loads in new local sessions. `/usage-band` hides or shows it. In the terminal it draws
-nothing, since ccstatusline is there.
+It loads in new sessions. Context is measured against the window that triggers compaction,
+like the app's own meter. In the terminal it draws nothing, since ccstatusline is there.
+
+**Remote Control**: install it on the machine that runs the session. The app offers plugins
+nowhere to draw there, so the figures appear as a notice under each answer instead.
+
+`/usage-band` prints the figures at any time; `/usage-band hide` and `/usage-band show`
+turn the automatic display off and on.
 
 ## Shared CLAUDE.md & rules
 

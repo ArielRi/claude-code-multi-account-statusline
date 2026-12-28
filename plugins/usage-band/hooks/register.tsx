@@ -11,8 +11,56 @@ const isHidden = atom({ plugin: 'usage-band', key: 'isHidden' } as const, false)
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: '7d', spend_limit: 'Spend' }
 const COLORS = { ok: 'success', near: 'warning', over: 'error' } as const
 
-async function refresh($: EngineInterface) {
-  const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
+const ICONS = { ok: '🟢', near: '🟡', over: '🔴' } as const
+
+/** The windows still running, with their pace and countdown. */
+function currentLimits(data: Snapshot) {
+  return data.limits.flatMap(limit => {
+    const left = limit.resetsAt === undefined ? NaN : Date.parse(limit.resetsAt) - data.now
+    if (left <= 0) return []
+
+    return [
+      {
+        label: LABELS[limit.kind] ?? limit.kind,
+        percent: limit.percentUsed,
+        pace: paceOf(limit.kind, limit.percentUsed, left),
+        time: formatTime(left),
+      },
+    ]
+  })
+}
+
+function sessionText(data: Snapshot): string {
+  const time = `Session ${formatTime(data.now - data.startedAt) || '0m'}`
+
+  return data.usd ? `${time} · ~$${data.usd.toFixed(2)} at API prices` : time
+}
+
+function usageText(data: Snapshot): string {
+  const parts = currentLimits(data).map(
+    ({ label, percent, pace, time }) =>
+      `${ICONS[pace]} ${label} ${Math.round(percent)}%${time && ` (resets in ${time})`}`,
+  )
+  if (data.contextPercent !== null) {
+    parts.unshift(`${ICONS[levelOf(data.contextPercent)]} Context ${data.contextPercent}%`)
+  }
+
+  return parts.join(' · ')
+}
+
+async function refresh($: EngineInterface): Promise<Snapshot> {
+  // "summary" is estimated locally: it sends no request.
+  const [usage, now] = await Promise.all([
+    $.session.usage({ breakdown: 'summary' }),
+    $.clock.now(),
+  ])
+  // Measured as the app's own meter does, against the window that triggers
+  // compaction. It can be far smaller than the model's (400k of 1M).
+  const { tokens, percent, breakdown } = usage.context
+  const contextPercent =
+    tokens !== undefined && breakdown
+      ? Math.round((tokens / breakdown.rawMaxTokens) * 100)
+      : (percent ?? null)
   let limits: Limit[] = usage.rateLimits
   if (limits.length > 0) {
     await $.store.set('limits', limits)
@@ -24,18 +72,20 @@ async function refresh($: EngineInterface) {
   const next: Snapshot = {
     now,
     startedAt: usage.startedAt,
-    contextPercent: usage.context.percent ?? null,
+    contextPercent,
     limits,
     usd: usage.cost?.usd ?? null,
   }
   await update($, snapshot, () => next)
+
+  return next
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'usage-band',
-      description: 'Show or hide the usage band above the prompt',
+      description: 'Show usage now; "hide" or "show" turns the automatic display off or on',
     })
     const wasHidden = (await $.store.get('isHidden')) === true
     await update($, isHidden, () => wasHidden)
@@ -52,12 +102,29 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('command.run', { command: 'usage-band' }, async $ => {
-    const hide = !(await read($, isHidden))
-    await update($, isHidden, () => hide)
-    await $.store.set('isHidden', hide)
+  // Remote Control and other headless sessions have no surface to draw on:
+  // there the figures go under each answer, as a notice the model never reads.
+  on('turn.complete', async ($, e, next) => {
+    const answer = await next(e)
+    if (e.agentId !== undefined || (await read($, isHidden))) return answer
+    if ((await $.session.surfaces()).length > 0) return answer
+    const text = usageText(await refresh($))
 
-    return { text: hide ? 'Usage band hidden.' : 'Usage band shown.' }
+    return text === '' ? answer : { ...answer, text }
+  })
+
+  on('command.run', { command: 'usage-band' }, async ($, e) => {
+    const arg = e.args.trim()
+    if (arg === 'hide' || arg === 'show') {
+      const hide = arg === 'hide'
+      await update($, isHidden, () => hide)
+      await $.store.set('isHidden', hide)
+
+      return { text: hide ? 'Automatic usage display off.' : 'Automatic usage display on.' }
+    }
+    const data = await refresh($)
+
+    return { text: [usageText(data), sessionText(data)].filter(Boolean).join(' · ') }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
@@ -83,26 +150,18 @@ export const register: Register = on => {
       </Box>
     )
 
-    const limits = data.limits.flatMap(limit => {
-      const left = limit.resetsAt === undefined ? NaN : Date.parse(limit.resetsAt) - data.now
-      if (left <= 0) return []
-      const pace = paceOf(limit.kind, limit.percentUsed, left)
-      const time = formatTime(left)
+    const limits = currentLimits(data).map(({ label, percent, pace, time }) => {
       const notes = [time && `resets in ${time}`, pace === 'over' && 'over pace'].filter(Boolean)
 
-      return [meter(LABELS[limit.kind] ?? limit.kind, limit.percentUsed, pace, notes.join(' · '))]
+      return meter(label, percent, pace, notes.join(' · '))
     })
-    const session = [
-      formatTime(data.now - data.startedAt) || '0m',
-      data.usd !== null && data.usd > 0 && `~$${data.usd.toFixed(2)} at API prices`,
-    ].filter(Boolean)
 
     return (
       <Box columnGap="lg" rowGap="xs" flexWrap="wrap" alignItems="center">
         {data.contextPercent !== null &&
           meter('Context', data.contextPercent, levelOf(data.contextPercent), '')}
         {limits}
-        <Text dimColor>Session {session.join(' · ')}</Text>
+        <Text dimColor>{sessionText(data)}</Text>
       </Box>
     )
   })
