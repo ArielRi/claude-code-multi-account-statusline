@@ -10,6 +10,8 @@ Works over SSH, no browser required. macOS, Linux, and native Windows are all su
 
 ![Statusline example](images/statusline.png)
 
+Using the **desktop app** instead of the terminal? See [Claude desktop app](#claude-desktop-app).
+
 ## What it does
 
 - Installs Node.js if missing, resolves the real `claude` binary path.
@@ -26,8 +28,15 @@ Works over SSH, no browser required. macOS, Linux, and native Windows are all su
     left until each resets.
   - **Enterprise-style accounts** (no rate-limit windows, dollar spend cap instead):
     `$used/$limit (%)`, with time left until the monthly reset.
-- Re-running the installer offers repair (idempotent, no duplicate aliases), full
-  reconfigure, or uninstall.
+- The dot compares your usage with an even pace through the window: 🟢 below it,
+  🟡 close to it, 🔴 above it (or past 90%).
+- Re-running the installer offers repair (idempotent, no duplicate aliases, keeps your
+  ccstatusline customizations), full reconfigure, or uninstall.
+
+The figures come from Claude Code itself whenever it reports them. Only when it doesn't
+(Enterprise spend caps, or before a session's first response) does the widget ask
+Anthropic's usage API with your local credentials, at most every 5 minutes. Set
+`CCS_USAGE_API=1` to always ask it, which adds the weekly Sonnet limit (`son`).
 
 ## Install
 
@@ -63,6 +72,23 @@ irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusli
 notepad ccstatusline-install.ps1; .\ccstatusline-install.ps1
 ```
 
+## Claude desktop app
+
+The desktop app doesn't draw ccstatusline, so this repository also has a plugin,
+`usage-band`: a line above the prompt with context, the 5-hour and 7-day limits with the
+same pace colors, session time and an estimated cost. It uses only what Claude Code
+already knows: no credentials, no network.
+
+In the app: **+** next to the prompt > **Plugins** > **Add marketplace** >
+`ArielRi/claude-code-multi-account-statusline`, then add `usage-band`. Or from a shell:
+
+```bash
+claude plugin install usage-band --marketplace ArielRi/claude-code-multi-account-statusline
+```
+
+It loads in new local sessions. `/usage-band` hides or shows it. In the terminal it draws
+nothing, since ccstatusline is there.
+
 ## Shared CLAUDE.md & rules
 
 With `CLAUDE_CONFIG_DIR` set, Claude Code no longer loads `~/.claude/CLAUDE.md` and
@@ -94,7 +120,7 @@ Keep the import as the first line: that's how the installer knows to leave the f
 
 ## Uninstall
 
-Passing `--uninstall`/`-Uninstall` needs a local copy of the script (see above to
+Run the installer again and choose option 3, or pass `--uninstall`/`-Uninstall`. The flag needs a local copy of the script (see above to
 fetch one) — a bare `iex`/process-substitution one-liner has nothing to attach the
 flag to:
 
@@ -113,6 +139,9 @@ which hold your login credentials) are left untouched.
 
 ## Notes
 
+- Only folders already set up by this installer count as accounts; other `~/.claude-*`
+  folders are ignored. A `settings.json` that isn't valid JSON is reported, never replaced.
+- The ccstatusline version is pinned in the installers. Re-run them to update.
 - On macOS, per-account credentials are looked up directly in Keychain by the
   service Claude Code derives from each `CLAUDE_CONFIG_DIR` — no manual email
   matching needed.
@@ -123,6 +152,15 @@ which hold your login credentials) are left untouched.
   terminal's font (Terminal.app: Settings > Profiles > Text; iTerm2:
   Settings > Profiles > Text) — installing the font file doesn't switch your
   terminal to use it automatically.
+
+## Development
+
+`ccs.js` is the widget and does the installers' JSON work on every platform.
+
+```bash
+node --test test/*.test.js                  # CCS_TEST_SHELL=pwsh tests the PowerShell installer
+claude plugin test plugins/usage-band
+```
 
 ---
 

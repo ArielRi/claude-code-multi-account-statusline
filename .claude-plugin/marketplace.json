@@ -1,0 +1,12 @@
+{
+  "name": "claude-code-multi-account-statusline",
+  "owner": { "name": "ArielRi" },
+  "description": "Usage and limits of Claude Code at a glance",
+  "plugins": [
+    {
+      "name": "usage-band",
+      "source": "./plugins/usage-band",
+      "description": "Context, plan limits with burn-rate colors, session time and cost above the prompt in the Claude desktop app"
+    }
+  ]
+}
