@@ -60,7 +60,6 @@ chmod +x "$SH_PATH"
 echo -e "${GREEN}  [OK] Created launcher script: $SH_PATH${NC}"
 
 # Copy or download agystatusline.js
-REPO_JS_URL="https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.js"
 SCRIPT_DIR=$(cd -- "$(dirname -- "$0")" 2>/dev/null && pwd || echo "")
 
 if [ -n "$SCRIPT_DIR" ] && [ -f "$SCRIPT_DIR/agystatusline.js" ]; then
