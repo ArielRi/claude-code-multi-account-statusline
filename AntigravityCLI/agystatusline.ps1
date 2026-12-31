@@ -1,124 +1,101 @@
-# ==============================================================================
-# agystatusline - Automated Installer Script for Antigravity CLI
-# ==============================================================================
+# agystatusline.ps1 - installs or removes the Antigravity CLI statusline (Windows)
+#
+#   .\agystatusline.ps1             install or update
+#   .\agystatusline.ps1 -Uninstall  remove it
+#
+# Keep this file pure ASCII: PowerShell 5.1 misreads anything else without a BOM.
+param(
+    [switch]$Uninstall
+)
 
+# In a child scope: under "iex" this is the person's own session, where "exit"
+# would close the window and preferences would leak.
+$AgyRun = @{ ExitCode = 0 }
 & {
-    $ErrorActionPreference = "Stop"
+    param([bool]$Uninstall, $Run)
 
-    Write-Host "========================================================" -ForegroundColor Cyan
-    Write-Host "      Automated Installer for agystatusline            " -ForegroundColor Cyan
-    Write-Host "========================================================" -ForegroundColor Cyan
-    Write-Host ""
+    $ErrorActionPreference = 'Stop'
+    $RawBase = if ($env:CCS_RAW_BASE) { $env:CCS_RAW_BASE } else { 'https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main' }
+    $HomeDir = if ($env:CCS_HOME) { $env:CCS_HOME } else { $env:USERPROFILE }   # CCS_HOME: for the tests
 
-    # 1. NODE.JS VERIFICATION (Version 18+)
-    Write-Host "[1/3] Checking Node.js..." -ForegroundColor Yellow
-    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-    if (-not $nodeCmd) {
-        if (Test-Path "C:\Program Files\nodejs\node.exe") {
-            $nodeBin = "C:\Program Files\nodejs\node.exe"
-        } else {
-            Write-Error "Error: Node.js is not installed or was not found in PATH. Please install Node.js (v18+) from https://nodejs.org/"
+    function Ok($msg) { Write-Host "  [OK] $msg" -ForegroundColor Green }
+    function WarnMsg($msg) { Write-Host "  [!] $msg" -ForegroundColor Yellow }
+
+    $TargetDir = Join-Path $HomeDir '.gemini\config\plugins\agystatusline'
+    $HooksDir = Join-Path $TargetDir 'hooks'
+    $SettingsPath = Join-Path $HomeDir '.gemini\antigravity-cli\settings.json'
+    $TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "agy-$([guid]::NewGuid().ToString('N'))"
+
+    # From beside this script, else from the installed copy when removing (so it
+    # works offline), else from the repository.
+    function Get-File([string]$name) {
+        $dest = Join-Path $TmpDir $name
+        $beside = if ($PSScriptRoot) { Join-Path $PSScriptRoot $name } else { $null }
+        $installed = Join-Path $HooksDir $name
+        if ($beside -and (Test-Path -LiteralPath $beside)) { Copy-Item -LiteralPath $beside -Destination $dest }
+        elseif ($Uninstall -and (Test-Path -LiteralPath $installed)) { Copy-Item -LiteralPath $installed -Destination $dest }
+        else {
+            try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+            try { Invoke-WebRequest -Uri "$RawBase/AntigravityCLI/$name" -OutFile $dest -UseBasicParsing }
+            catch { throw "Could not get ${name}: $($_.Exception.Message). Nothing was changed." }
+        }
+        return $dest
+    }
+
+    function Invoke-Settings {
+        # 5.1 turns a native command's stderr into a terminating error under Stop.
+        $ErrorActionPreference = 'Continue'
+        $text = (& $NodeBin $SettingsJs @args 2>&1 | ForEach-Object { "$_" }) -join ' '
+        return @{ Code = $LASTEXITCODE; Text = $text.Trim() }
+    }
+
+    try {
+        $nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        $NodeBin = if ($nodeCmd) { $nodeCmd.Source } elseif (Test-Path 'C:\Program Files\nodejs\node.exe') { 'C:\Program Files\nodejs\node.exe' } else { $null }
+        if (-not $NodeBin) { throw 'Node.js v18 or higher is required and was not found. Install it from https://nodejs.org/' }
+        $nodeVersion = & $NodeBin -v
+        if ([int]($nodeVersion -replace '^v', '' -replace '\..*$', '') -lt 18) { throw "Node.js v18 or higher is required. Detected version: $nodeVersion" }
+        Ok "Node.js detected: $nodeVersion ($NodeBin)"
+
+        New-Item -ItemType Directory -Path $TmpDir | Out-Null
+        $SettingsJs = Get-File 'settings.js'
+
+        if ($Uninstall) {
+            if (Test-Path -LiteralPath $SettingsPath) {
+                $r = Invoke-Settings off $SettingsPath
+                if ($r.Code -ne 0) { throw "Nothing was changed: $($r.Text)" }
+                if ($r.Text -eq 'removed') { Ok "Removed statusLine from $SettingsPath" }
+                else { WarnMsg "Left $SettingsPath alone: its statusLine isn't agystatusline" }
+            }
+            if (Test-Path -LiteralPath $TargetDir) { Remove-Item -LiteralPath $TargetDir -Recurse -Force; Ok "Removed $TargetDir" }
+            Write-Host ''
+            Ok 'agystatusline is uninstalled.'
             return
         }
-    } else {
-        $nodeBin = $nodeCmd.Path
-    }
 
-    $rawVersion = & $nodeBin -v
-    $versionNum = [int]($rawVersion -replace 'v', '' -replace '\..*', '')
-
-    if ($versionNum -lt 18) {
-        Write-Error "Error: Node.js v18 or higher is required. Detected version: $rawVersion"
-        return
-    }
-    Write-Host "  [OK] Node.js detected: $rawVersion ($nodeBin)" -ForegroundColor Green
-
-    # 2. ANTIGRAVITY CLI VERIFICATION (agy)
-    Write-Host "`n[2/3] Checking Antigravity CLI (agy)..." -ForegroundColor Yellow
-    $agyCmd = Get-Command agy -ErrorAction SilentlyContinue
-    $geminiDir = Join-Path $env:USERPROFILE ".gemini\antigravity-cli"
-
-    if ((-not $agyCmd) -and (-not (Test-Path $geminiDir))) {
-        Write-Host "  [!] Warning: Could not find agy CLI in PATH." -ForegroundColor Yellow
-    } else {
-        Write-Host "  [OK] Antigravity CLI detected." -ForegroundColor Green
-    }
-
-    # 3. DEPLOYMENT AND AUTOMATIC CONFIGURATION
-    Write-Host "`n[3/3] Deploying agystatusline..." -ForegroundColor Yellow
-
-    $userDir = $env:USERPROFILE
-    $targetDir = Join-Path $userDir ".gemini\config\plugins\agystatusline"
-    $hooksDir = Join-Path $targetDir "hooks"
-    $batPath = Join-Path $hooksDir "agystatusline.bat"
-    $jsPath = Join-Path $hooksDir "agystatusline.js"
-    $settingsPath = Join-Path $userDir ".gemini\antigravity-cli\settings.json"
-
-    if (-not (Test-Path $hooksDir)) {
-        New-Item -ItemType Directory -Path $hooksDir -Force | Out-Null
-    }
-
-    # Write silent launcher agystatusline.bat
-    $batLine1 = "@echo off"
-    $batLine2 = '"' + $nodeBin + '" "%~dp0agystatusline.js"'
-    $batContent = $batLine1 + "`r`n" + $batLine2 + "`r`n"
-    [System.IO.File]::WriteAllText($batPath, $batContent)
-    Write-Host "  [OK] Created silent launcher: $batPath" -ForegroundColor Green
-
-    # Copy local or download agystatusline.js from GitHub
-    $repoJsUrl = "https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.js"
-    $localJsFile = $null
-
-    if ($MyInvocation -and $MyInvocation.MyCommand -and $MyInvocation.MyCommand.Path) {
-        $localScriptDir = Split-Path $MyInvocation.MyCommand.Path -Parent
-        if ($localScriptDir) {
-            $candidate = Join-Path $localScriptDir "agystatusline.js"
-            if (Test-Path $candidate) {
-                $localJsFile = $candidate
-            }
-        }
-    }
-
-    if ($localJsFile) {
-        Copy-Item -Path $localJsFile -Destination $jsPath -Force
-        Write-Host "  [OK] Copied local agystatusline.js to hooks." -ForegroundColor Green
-    } else {
-        try {
-            Invoke-WebRequest -Uri $repoJsUrl -OutFile $jsPath -UseBasicParsing
-            Write-Host "  [OK] Downloaded agystatusline.js from GitHub." -ForegroundColor Green
-        } catch {
-            Write-Host "  [!] Error downloading agystatusline.js from GitHub: $_" -ForegroundColor Red
-        }
-    }
-
-    # Automatically update Antigravity CLI settings.json
-    try {
-        if (Test-Path $settingsPath) {
-            $rawSettings = Get-Content -Path $settingsPath -Raw
-            if ($rawSettings) {
-                $jsonObj = ConvertFrom-Json $rawSettings
-            } else {
-                $jsonObj = [PSCustomObject]@{}
-            }
-        } else {
-            $jsonObj = [PSCustomObject]@{}
-            $parentDir = Split-Path $settingsPath -Parent
-            if (-not (Test-Path $parentDir)) {
-                New-Item -ItemType Directory -Path $parentDir -Force | Out-Null
-            }
+        if (-not (Get-Command agy -ErrorAction SilentlyContinue) -and -not (Test-Path -LiteralPath (Split-Path $SettingsPath -Parent))) {
+            WarnMsg 'Could not find Antigravity CLI (agy). Installing anyway.'
         }
 
-        $statusObj = [PSCustomObject]@{ type = "command"; command = $batPath }
-        $jsonObj | Add-Member -MemberType NoteProperty -Name "statusLine" -Value $statusObj -Force
-        $jsonString = ConvertTo-Json $jsonObj -Depth 10
-        [System.IO.File]::WriteAllText($settingsPath, $jsonString)
-        Write-Host "  [OK] Configuration automatically enabled in: $settingsPath" -ForegroundColor Green
+        $WidgetJs = Get-File 'agystatusline.js'
+        New-Item -ItemType Directory -Path $HooksDir -Force | Out-Null
+        Copy-Item -LiteralPath $WidgetJs, $SettingsJs -Destination $HooksDir -Force
+        $batPath = Join-Path $HooksDir 'agystatusline.bat'
+        [System.IO.File]::WriteAllText($batPath, "@echo off`r`n`"$NodeBin`" `"%~dp0agystatusline.js`"`r`n")
+        Ok "Installed in $HooksDir"
+
+        $r = Invoke-Settings on $SettingsPath $batPath
+        if ($r.Code -ne 0) { throw "The files are installed but not enabled. Left untouched: $($r.Text). Fix that file and run this again." }
+        Ok "Enabled in $SettingsPath"
+        Write-Host ''
+        Ok 'agystatusline is ready. Open a new Antigravity CLI session to see it.'
     } catch {
-        Write-Host "  [!] Failed to update settings.json automatically: $_" -ForegroundColor Yellow
+        Write-Host "  [x] $($_.Exception.Message)" -ForegroundColor Red
+        $Run.ExitCode = 1
+    } finally {
+        if (Test-Path -LiteralPath $TmpDir) { Remove-Item -LiteralPath $TmpDir -Recurse -Force }
     }
+} ([bool]$Uninstall) $AgyRun
 
-    Write-Host "`n========================================================" -ForegroundColor Cyan
-    Write-Host "  agystatusline successfully installed and enabled!   " -ForegroundColor Green
-    Write-Host "========================================================" -ForegroundColor Cyan
-    Write-Host ""
-}
+# Only a script file may exit; under "iex" that would close the window.
+if ($PSCommandPath) { exit $AgyRun.ExitCode }

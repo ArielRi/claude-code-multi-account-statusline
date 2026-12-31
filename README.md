@@ -171,8 +171,11 @@ which hold your login credentials) are left untouched.
 `ccs.js` is the widget and does the installers' JSON work on every platform.
 
 ```bash
-node --test test/*.test.js                  # CCS_TEST_SHELL=pwsh tests the PowerShell installer
+node --test test/*.test.js                  # CCS_TEST_SHELL=pwsh tests the PowerShell installers
 ```
+
+To release, push a tag such as `v1.0.0` on `main`. The workflow tests it and publishes the
+installers, set to download everything else from that same tag.
 
 ---
 
@@ -191,3 +194,21 @@ bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-ac
 ```powershell
 iex (irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.ps1)
 ```
+
+Needs Node.js 18+. Shows the model, context, 5-hour and 7-day quota with the same pace
+colors as above, session time and folder. What Antigravity doesn't report is shown as
+missing, not as 0%.
+
+### Uninstall
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.sh) --uninstall
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/AntigravityCLI/agystatusline.ps1))) -Uninstall
+```
+
+---
+
+[MIT license](LICENSE)

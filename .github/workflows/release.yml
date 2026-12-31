@@ -1,0 +1,27 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Point the installers at this tag
+        run: |
+          mkdir dist
+          for f in ccstatusline-install.sh ccstatusline-install.ps1 AntigravityCLI/agystatusline.sh AntigravityCLI/agystatusline.ps1; do
+            out="dist/$(basename "$f")"
+            sed "s#claude-code-multi-account-statusline/main#claude-code-multi-account-statusline/$GITHUB_REF_NAME#" "$f" > "$out"
+            grep -q "claude-code-multi-account-statusline/$GITHUB_REF_NAME" "$out"
+          done
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

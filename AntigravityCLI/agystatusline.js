@@ -26,11 +26,11 @@ process.stdin.on('end', () => {
     const payload = JSON.parse(input || '{}');
     
     // 1. Modelo
-    let modelName = payload.model?.display_name || payload.model?.id || payload.model?.name || 'Gemini 3.6 Flash';
-    if (modelName === 'Gemini 3.6 Flash (High)') modelName = 'Gemini 3.6 Flash';
+    let modelName = payload.model?.display_name || payload.model?.id || payload.model?.name || 'Gemini';
+    modelName = modelName.replace(/ \(High\)$/, '');
     
     // 2. Contexto (Formato X.X%)
-    let ctxPct = 0;
+    let ctxPct = null;
     const ctxWin = payload.context_window;
     if (ctxWin) {
       if (typeof ctxWin.used_percentage === 'number') {
@@ -41,7 +41,7 @@ process.stdin.on('end', () => {
         ctxPct = (ctxWin.total_input_tokens / ctxWin.context_window_size) * 100;
       }
     }
-    const ctxStr = `${ctxPct.toFixed(1)}%`;
+    const ctxStr = ctxPct === null ? '–' : `${ctxPct.toFixed(1)}%`;
 
     // 3. Consumo real usado (5h y 7d)
     const qObj = payload.quota || {};
@@ -55,8 +55,6 @@ process.stdin.on('end', () => {
       if (hours > 0) return `${hours}h${mins % 60}m`;
       return `${mins}m`;
     }
-
-    let maxSeverity = 0; // 0: GREEN, 1: YELLOW, 2: RED
 
     function getWindowSeconds(label, bucket) {
       if (bucket.window_seconds) return bucket.window_seconds;
@@ -81,8 +79,8 @@ process.stdin.on('end', () => {
       } else if (typeof bucket.utilization === 'number') {
         usedPct = bucket.utilization <= 1 ? bucket.utilization * 100 : bucket.utilization;
       } else {
-        let remainingPct = bucket.remaining_percentage ?? 
-          (bucket.remaining_fraction !== undefined ? bucket.remaining_fraction * 100 : 100);
+        const remainingPct = bucket.remaining_percentage ?? bucket.remaining_fraction * 100;
+        if (!Number.isFinite(remainingPct)) return null; // no figure at all
         usedPct = 100 - remainingPct;
       }
 
@@ -135,7 +133,7 @@ process.stdin.on('end', () => {
       });
     }
 
-    let usageStr = quotaParts.length > 0 ? quotaParts.join(' | ') : '🟢 5h:0%(⌛5h0m) | 🟢 7d:0%(⌛7d0h)';
+    let usageStr = quotaParts.length > 0 ? quotaParts.join(' | ') : 'no quota data';
 
     // 4. Tiempo de sesión real
     let sessionMins = 0;
@@ -182,6 +180,6 @@ process.stdin.on('end', () => {
 
     console.log(`${line1}\n${line2}`);
   } catch (err) {
-    console.log(`Gemini | 0.0% | 🟢 5h:0%(⌛5h0m) | 🟢 7d:0%(⌛7d0h) | 0m\n${os.homedir()}`);
+    console.log('Gemini | no data');
   }
 });
