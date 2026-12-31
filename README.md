@@ -10,8 +10,6 @@ Works over SSH, no browser required. macOS, Linux, and native Windows are all su
 
 ![Statusline example](images/statusline.png)
 
-Using the **desktop app** instead of the terminal? See [Claude desktop app](#claude-desktop-app).
-
 ## What it does
 
 - Installs Node.js if missing, resolves the real `claude` binary path.
@@ -104,29 +102,6 @@ bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-ac
 `--accounts` keeps the accounts you already have. `--remove` takes away the alias and the
 statusline, never the account's folder, login or history. `default` means plain `~/.claude`.
 
-## Claude desktop app
-
-The desktop app doesn't draw ccstatusline, so this repository also has a plugin,
-`usage-band`: a line above the prompt with context, the 5-hour and 7-day limits with the
-same pace colors, session time and an estimated cost. It uses only what Claude Code
-already knows: no credentials, no network.
-
-In the app: **+** next to the prompt > **Plugins** > **Add marketplace** >
-`ArielRi/claude-code-multi-account-statusline`, then add `usage-band`. Or from a shell:
-
-```bash
-claude plugin install usage-band --marketplace ArielRi/claude-code-multi-account-statusline
-```
-
-It loads in new sessions. Context is measured against the window that triggers compaction,
-like the app's own meter. In the terminal it draws nothing, since ccstatusline is there.
-
-**Remote Control**: install it on the machine that runs the session. The app offers plugins
-nowhere to draw there, so the figures appear as a notice under each answer instead.
-
-`/usage-band` prints the figures at any time; `/usage-band hide` and `/usage-band show`
-turn the automatic display off and on.
-
 ## Shared CLAUDE.md & rules
 
 With `CLAUDE_CONFIG_DIR` set, Claude Code no longer loads `~/.claude/CLAUDE.md` and
@@ -197,7 +172,6 @@ which hold your login credentials) are left untouched.
 
 ```bash
 node --test test/*.test.js                  # CCS_TEST_SHELL=pwsh tests the PowerShell installer
-claude plugin test plugins/usage-band
 ```
 
 ---
