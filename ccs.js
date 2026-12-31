@@ -3,6 +3,7 @@
 // ccs.js — shared core for macOS, Linux and Windows. No dependencies, Node 18+.
 //
 //   node ccs.js                          usage widget (Claude Code JSON on stdin)
+//   node ccs.js accounts [--json]        usage of every account, and which to use
 //   node ccs.js wire <settings.json> <command>
 //   node ccs.js unwire <settings.json>
 //   node ccs.js is-wired <settings.json>
@@ -118,17 +119,25 @@ function configDir() {
   return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 }
 
-function tokenFrom(json) {
+// "work" for ~/.claude-work; '' for the default ~/.claude.
+function accountName(dir) {
+  const match = /^\.claude-([A-Za-z0-9_-]+)$/.exec(path.basename(dir));
+  return match ? match[1] : '';
+}
+
+// { token, expiresAt } or null.
+function loginFrom(json) {
   try {
-    return JSON.parse(json).claudeAiOauth.accessToken || '';
+    const { accessToken, expiresAt } = JSON.parse(json).claudeAiOauth;
+    return accessToken ? { token: accessToken, expiresAt } : null;
   } catch {
-    return '';
+    return null;
   }
 }
 
 function keychain(service) {
   try {
-    return tokenFrom(
+    return loginFrom(
       execFileSync('security', ['find-generic-password', '-s', service, '-w'], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
@@ -136,25 +145,24 @@ function keychain(service) {
       })
     );
   } catch {
-    return '';
+    return null;
   }
 }
 
-function getToken() {
+function getLogin(dir) {
   if (process.platform === 'darwin') {
     // Each CLAUDE_CONFIG_DIR has its own Keychain service, suffixed with the
-    // first 8 hex chars of the sha256 of the directory's path.
-    if (process.env.CLAUDE_CONFIG_DIR) {
-      const hash = crypto.createHash('sha256').update(process.env.CLAUDE_CONFIG_DIR).digest('hex').slice(0, 8);
-      const token = keychain(`Claude Code-credentials-${hash}`);
-      if (token) return token;
-    }
+    // first 8 hex chars of the sha256 of the directory's path. The unsuffixed
+    // one belongs to the default account alone.
+    const hash = crypto.createHash('sha256').update(dir).digest('hex').slice(0, 8);
+    const own = keychain(`Claude Code-credentials-${hash}`);
+    if (own || dir !== path.join(os.homedir(), '.claude')) return own;
     return keychain('Claude Code-credentials');
   }
   try {
-    return tokenFrom(fs.readFileSync(path.join(configDir(), '.credentials.json'), 'utf8'));
+    return loginFrom(fs.readFileSync(path.join(dir, '.credentials.json'), 'utf8'));
   } catch {
-    return '';
+    return null;
   }
 }
 
@@ -186,8 +194,8 @@ async function requestUsage(token) {
   return { retryAfterMs };
 }
 
-function cacheFile() {
-  const key = crypto.createHash('sha256').update(configDir()).digest('hex').slice(0, 16);
+function cacheFile(dir) {
+  const key = crypto.createHash('sha256').update(dir).digest('hex').slice(0, 16);
   return path.join(process.env.CCS_CACHE_DIR || path.join(__dirname, 'cache'), `${key}.json`);
 }
 
@@ -210,14 +218,16 @@ function writeCache(file, value) {
 
 // Failures are cached too, so an outage or a rate limit isn't answered with
 // one more request on every statusline refresh.
-async function apiUsage(now) {
-  const file = cacheFile();
+async function apiUsage(now, dir) {
+  const file = cacheFile(dir);
   const cache = readJson(file) || {};
   const isFresh = cache.data && now - cache.fetchedAt < CACHE_MAX_AGE_MS;
   if (!isFresh && !(cache.retryAt > now)) {
-    const token = getToken();
-    if (!token) return null;
-    const { data, retryAfterMs = 0 } = await requestUsage(token);
+    const login = getLogin(dir);
+    if (!login) return null;
+    // Only Claude Code renews a login. Asking with an expired one just fails.
+    if (login.expiresAt <= now) return cache.data ? cache : null;
+    const { data, retryAfterMs = 0 } = await requestUsage(login.token);
     if (data) {
       const next = { data, fetchedAt: now };
       writeCache(file, next);
@@ -244,14 +254,83 @@ function readStdin() {
 
 async function widget() {
   const now = Date.now();
+  const dir = configDir();
   let out = renderStdin(readStdin().rate_limits, now);
   // CCS_USAGE_API=1 asks the API anyway: the Sonnet window is only there.
   if (!out || process.env.CCS_USAGE_API === '1') {
-    const usage = await apiUsage(now);
+    const usage = await apiUsage(now, dir);
     const text = usage ? renderApi(usage.data, now) : '';
     if (text) out = now - usage.fetchedAt > STALE_AFTER_MS ? `${text} (old)` : text;
   }
-  if (out) process.stdout.write(`${out}\n`);
+  const line = [accountName(dir), out].filter(Boolean).join(' · ');
+  if (line) process.stdout.write(`${line}\n`);
+}
+
+// ------------------------------------------------------------------ accounts
+
+// Percentage left in the tightest limit; null without figures.
+function headroom(data, now) {
+  const left = [];
+  for (const b of BUCKETS) {
+    const item = data[b.key];
+    if (b.key === 'seven_day_sonnet' || !item || typeof item.utilization !== 'number') continue;
+    left.push(resetMs(item.resets_at) <= now ? 100 : 100 - item.utilization);
+  }
+  const { spend } = data;
+  if (!left.length && spend && spend.enabled && spend.limit && spend.limit.amount_minor > 0) {
+    left.push(100 - (((spend.used && spend.used.amount_minor) || 0) / spend.limit.amount_minor) * 100);
+  }
+  return left.length ? Math.max(0, Math.round(Math.min(...left))) : null;
+}
+
+// Every config dir in the home folder that has a login.
+function findAccounts() {
+  const home = os.homedir();
+  return fs
+    .readdirSync(home)
+    .filter(name => name === '.claude' || accountName(name))
+    .sort()
+    .map(name => ({ name: accountName(name), dir: path.join(home, name) }))
+    .filter(({ dir }) => getLogin(dir));
+}
+
+async function readAccounts(now) {
+  const accounts = await Promise.all(
+    findAccounts().map(async ({ name, dir }) => {
+      const command = name ? `claude-${name}` : 'claude';
+      const usage = await apiUsage(now, dir);
+      return {
+        name: name || 'default',
+        command,
+        left: usage ? headroom(usage.data, now) : null,
+        usage: usage ? renderApi(usage.data, now) : '',
+        ageMs: usage ? now - usage.fetchedAt : null,
+      };
+    })
+  );
+  const best = accounts.reduce((a, b) => (b.left !== null && (!a || b.left > a.left) ? b : a), null);
+  return { accounts, best: best && best.left > 0 ? best.command : null };
+}
+
+async function printAccounts(asJson) {
+  const { accounts, best } = await readAccounts(Date.now());
+  if (asJson) {
+    process.stdout.write(`${JSON.stringify({ accounts, best }, null, 2)}\n`);
+    return;
+  }
+  if (!accounts.length) {
+    process.stdout.write('No logged-in accounts found in your home folder.\n');
+    return;
+  }
+  const width = Math.max(...accounts.map(a => a.name.length));
+  for (const a of accounts) {
+    let text = a.usage || `no figures yet: open ${a.command} once to renew its login`;
+    if (a.usage && a.ageMs > STALE_AFTER_MS) text += ` (${formatTime(a.ageMs)} ago)`;
+    process.stdout.write(`${a.command === best ? '→' : ' '} ${a.name.padEnd(width)}  ${text}\n`);
+  }
+  const pick = accounts.find(a => a.command === best);
+  if (pick) process.stdout.write(`\nMost room: ${pick.command} (${pick.left}% left in its tightest limit)\n`);
+  else if (accounts.some(a => a.left === 0)) process.stdout.write('\nEvery account with figures is at its limit.\n');
 }
 
 // ------------------------------------------------------------ settings files
@@ -399,6 +478,8 @@ async function main([command, file, ...rest]) {
   switch (command) {
     case undefined:
       return widget();
+    case 'accounts':
+      return printAccounts(file === '--json');
     case 'wire':
       return wire(file, rest[0]);
     case 'unwire':
@@ -424,4 +505,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { formatTime, paceIcon, renderStdin, renderApi };
+module.exports = { formatTime, paceIcon, renderStdin, renderApi, headroom };

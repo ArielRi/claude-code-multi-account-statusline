@@ -10,8 +10,6 @@ Works over SSH, no browser required. macOS, Linux, and native Windows are all su
 
 ![Statusline example](images/statusline.png)
 
-Using the **desktop app** instead of the terminal? See [Claude desktop app](#claude-desktop-app).
-
 ## What it does
 
 - Installs Node.js if missing, resolves the real `claude` binary path.
@@ -28,6 +26,7 @@ Using the **desktop app** instead of the terminal? See [Claude desktop app](#cla
     left until each resets.
   - **Enterprise-style accounts** (no rate-limit windows, dollar spend cap instead):
     `$used/$limit (%)`, with time left until the monthly reset.
+- With several accounts, the widget starts with the account's name.
 - The dot compares your usage with an even pace through the window: 🟢 below it,
   🟡 close to it, 🔴 above it (or past 90%).
 - Re-running the installer offers repair (idempotent, no duplicate aliases, keeps your
@@ -72,22 +71,36 @@ irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusli
 notepad ccstatusline-install.ps1; .\ccstatusline-install.ps1
 ```
 
-## Claude desktop app
+## Which account should I use?
 
-The desktop app doesn't draw ccstatusline, so this repository also has a plugin,
-`usage-band`: a line above the prompt with context, the 5-hour and 7-day limits with the
-same pace colors, session time and an estimated cost. It uses only what Claude Code
-already knows: no credentials, no network.
+```
+$ claude-accounts
+→ personal  🟢 5h:12%(⌛3h10m) | 🟢 7d:30%(⌛4d2h)
+  work      🔴 5h:91%(⌛1h5m) | 🟡 7d:62%(⌛2d8h)
 
-In the app: **+** next to the prompt > **Plugins** > **Add marketplace** >
-`ArielRi/claude-code-multi-account-statusline`, then add `usage-band`. Or from a shell:
-
-```bash
-claude plugin install usage-band --marketplace ArielRi/claude-code-multi-account-statusline
+Most room: claude-personal (70% left in its tightest limit)
 ```
 
-It loads in new local sessions. `/usage-band` hides or shows it. In the terminal it draws
-nothing, since ccstatusline is there.
+It asks Anthropic's usage API with each account's own login, at most every 5 minutes per
+account. Logins are renewed only by Claude Code, so an account you haven't opened for a
+while shows its last figures, or asks you to open it once. `--json` is for scripts.
+
+## Adding and removing accounts
+
+Run the installer again and pick "Add an account" or "Remove an account", or do it without
+any questions:
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/ccstatusline-install.sh) --accounts work,personal
+bash <(curl -fsSL https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/ccstatusline-install.sh) --remove work --yes
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/ccstatusline-install.ps1))) -Accounts work,personal
+```
+
+`--accounts` keeps the accounts you already have. `--remove` takes away the alias and the
+statusline, never the account's folder, login or history. `default` means plain `~/.claude`.
 
 ## Shared CLAUDE.md & rules
 
@@ -159,7 +172,6 @@ which hold your login credentials) are left untouched.
 
 ```bash
 node --test test/*.test.js                  # CCS_TEST_SHELL=pwsh tests the PowerShell installer
-claude plugin test plugins/usage-band
 ```
 
 ---
