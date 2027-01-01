@@ -93,6 +93,20 @@ test('accounts can be added and removed without questions', t => {
   assert.ok(!wired(h, 'work') && wired(h, 'personal') && wired(h, 'extra'));
 });
 
+test('a removed account stays out even if its own function is in the rc', { skip: !isBash && 'bash only' }, t => {
+  const h = setup(t);
+  const own = 'claude-work() {\n  ANTHROPIC_BASE_URL=http://localhost CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude "$@"\n}\n';
+  put(h.rc, own);
+  assert.equal(h.install([], { Accounts: 'work,personal' }).code, 0);
+  assert.ok(wired(h, 'work'));
+  assert.equal(h.install([], { Remove: 'work', Yes: true }).code, 0);
+  const r = h.install(['1']);
+  assert.equal(r.code, 0, r.out + r.err);
+  assert.doesNotMatch(r.out, /Active account: 'work'/);
+  assert.ok(!wired(h, 'work') && wired(h, 'personal'));
+  assert.ok(h.rcText().startsWith(own));
+});
+
 test('the menu adds and removes an account', t => {
   const h = setup(t);
   assert.equal(h.install([], { Accounts: 'personal' }).code, 0);
