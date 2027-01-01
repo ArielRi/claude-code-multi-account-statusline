@@ -175,3 +175,24 @@ test('an invalid amount of accounts changes nothing', t => {
 test('the PowerShell installer is ASCII, so 5.1 can read it without a BOM', () => {
   assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'ccstatusline-install.ps1'), 'latin1'), /[^\x00-\x7F]/);
 });
+
+test('warns when the execution policy would keep the aliases from loading', { skip: isBash }, t => {
+  const install = (...scopes) => {
+    const h = setup(t);
+    const list = scopes.map(([s, p]) => `[pscustomobject]@{Scope='${s}';ExecutionPolicy='${p}'}`).join(',');
+    const script = path.join(ROOT, 'ccstatusline-install.ps1');
+    const r = run(SHELL, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+      `function global:Get-ExecutionPolicy { @(${list}) }; & '${script}' -Accounts work`], { env: { CCS_HOME: h.home } });
+    assert.equal(r.code, 0, r.out + r.err);
+    return r.out;
+  };
+  const fix = /Set-ExecutionPolicy -Scope CurrentUser RemoteSigned/;
+
+  // Windows as it comes, with a policy set for this window only.
+  assert.match(install(['Process', 'Bypass'], ['CurrentUser', 'Undefined'], ['LocalMachine', 'Undefined']), fix);
+  assert.doesNotMatch(install(['CurrentUser', 'RemoteSigned'], ['LocalMachine', 'Restricted']), /blocks PowerShell scripts/);
+
+  const managed = install(['MachinePolicy', 'AllSigned'], ['CurrentUser', 'RemoteSigned']);
+  assert.match(managed, /Your organization sets that policy/);
+  assert.doesNotMatch(managed, fix);
+});

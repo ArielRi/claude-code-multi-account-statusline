@@ -57,7 +57,9 @@ instead because a plain pipe hands the script's own stdin to `bash`, breaking th
 iex (irm https://raw.githubusercontent.com/ArielRi/claude-code-multi-account-statusline/main/ccstatusline-install.ps1)
 ```
 
-If script execution is blocked, run once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
+Windows blocks PowerShell scripts by default, which also keeps the aliases from loading.
+The installer tells you if that is your case; the fix is to run this once and open a new
+terminal: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
 
 ### Prefer to review the script first?
 
