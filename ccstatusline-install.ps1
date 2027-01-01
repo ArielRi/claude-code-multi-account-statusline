@@ -226,6 +226,29 @@ $CcsRun = @{ ExitCode = 0 }
         return $null
     }
 
+    # The policy a new window of this shell will have: the first scope that sets one,
+    # leaving out Process, which only lasts for this window.
+    function Get-NewWindowPolicy {
+        foreach ($p in @(Get-ExecutionPolicy -List)) {
+            if ("$($p.Scope)" -ne 'Process' -and "$($p.ExecutionPolicy)" -ne 'Undefined') { return $p }
+        }
+        return [pscustomobject]@{ Scope = 'Default'; ExecutionPolicy = 'Restricted' }
+    }
+
+    # Aliases live in the profile, which is a script: a blocking policy hides them all.
+    function Show-PolicyWarning {
+        $p = Get-NewWindowPolicy
+        if ("$($p.ExecutionPolicy)" -notin @('Restricted', 'AllSigned')) { return }
+        WarnMsg "Windows blocks PowerShell scripts here (policy: $($p.ExecutionPolicy)), so the aliases will NOT load in new windows."
+        if ("$($p.Scope)" -in @('MachinePolicy', 'UserPolicy')) {
+            WarnMsg 'Your organization sets that policy, so only its administrator can change it.'
+        } else {
+            WarnMsg 'To allow your own scripts, run this once and then open a new terminal:'
+            Write-Host '      Set-ExecutionPolicy -Scope CurrentUser RemoteSigned'
+        }
+        Write-Host ''
+    }
+
     # ----------- Shared instructions: ~\.claude\CLAUDE.md + ~\.claude\rules
     # With CLAUDE_CONFIG_DIR set, Claude Code stops loading these from ~\.claude,
     # so each profile points back to them. CLAUDE.md uses an import line because
@@ -517,6 +540,7 @@ $CcsRun = @{ ExitCode = 0 }
         if ($named.Count -eq 0) {
             Write-Host "1. Open a fresh 'claude' session - no alias needed, it uses ~\.claude as always."
         } else {
+            Show-PolicyWarning
             Write-Host '1. Open a new terminal (Windows PowerShell or PowerShell 7 - aliases were added to both).'
             Write-Host '2. Open a fresh session with each corresponding alias.'
             if ($named.Count -lt @($Accounts).Count) { Write-Host "   (the default session keeps using plain 'claude' - no alias for it)" }

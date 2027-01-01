@@ -320,6 +320,11 @@ remove_generated_alias() {
         sed -i -e "/$pre \"[^\"]*\" $post/d" -e "/$pre claude $post/d" "$SHELL_RC"
     fi
 }
+has_generated_alias() {
+    [ -f "$SHELL_RC" ] || return 1
+    grep -q "^claude-$1() { CLAUDE_CONFIG_DIR=\"[^\"]*\" .* \"\$@\"; }\$" "$SHELL_RC"
+}
+# Any claude-<name> in the rc, whoever wrote it.
 has_custom_alias() {
     [ -f "$SHELL_RC" ] || return 1
     grep -qE "^[[:space:]]*((function[[:space:]]+)?claude-$1[[:space:]]*\(\)|function[[:space:]]+claude-$1([[:space:]{]|\$)|alias[[:space:]]+claude-$1=)" "$SHELL_RC"
@@ -341,13 +346,14 @@ add_accounts_command() {
 has_ccs_statusline() { [ -f "$1/settings.json" ] && node "$CCS" is-wired "$1/settings.json" 2>/dev/null; }
 
 # A ~/.claude-* folder is an account only if it already uses this statusline or
-# the shell rc has a claude-<name> for it. Backups and other tools' folders match
+# the shell rc has an alias this script wrote for it. A claude-<name> of your own
+# isn't enough: it outlives --remove, and would bring the account back. Backups and other tools' folders match
 # the pattern too, and must not get an alias or have their CLAUDE.md replaced.
 EXIST_NAMES=(); EXIST_DIRS=(); IGNORED_DIRS=()
 for d in "$HOME"/.claude-*; do
     [ -d "$d" ] || continue
     name="${d##*/.claude-}"
-    if [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] && [ "$name" != accounts ] && { has_ccs_statusline "$d" || has_custom_alias "$name"; }; then
+    if [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] && [ "$name" != accounts ] && { has_ccs_statusline "$d" || has_generated_alias "$name"; }; then
         EXIST_NAMES+=("$name"); EXIST_DIRS+=("$d")
     else
         IGNORED_DIRS+=("$d")
@@ -419,7 +425,7 @@ remove_account() {
     [ -n "$name" ] || return 0
     if [ -f "$SHELL_RC" ]; then
         remove_generated_alias "$name"
-        if has_custom_alias "$name"; then warn "Kept your own claude-$name in $SHELL_RC (not created by this script)"
+        if has_custom_alias "$name"; then warn "Kept your own claude-$name in $SHELL_RC: this script didn't create it. Delete it there if you no longer want it."
         else ok "Removed alias claude-$name from $SHELL_RC"; fi
     fi
     unlink_shared_context "$d"
